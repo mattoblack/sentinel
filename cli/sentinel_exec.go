@@ -4,11 +4,15 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"net/http"
 	"net/url"
 	"os"
+	"time"
 
 	"github.com/alecthomas/kingpin/v2"
+	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/byteness/aws-vault/v7/device"
+	"github.com/byteness/aws-vault/v7/sentinel/proxy"
 )
 
 // SentinelExecCommandInput contains the input for the sentinel exec command.
@@ -89,6 +93,30 @@ See: https://github.com/avishayil/sentinel/blob/main/docs/TVM_SETUP.md`, input.P
 		// TVM handles policy evaluation, so skip local profile validation
 		// The profile parameter specifies which profile to request from TVM
 
+		// Resolve signing region for SigV4 (TVM API Gateway region)
+		// Priority: SENTINEL_TVM_REGION > input.Region > AWS_REGION > AWS_DEFAULT_REGION > us-east-1
+		signingRegion := os.Getenv("SENTINEL_TVM_REGION")
+		if signingRegion == "" && input.Region != "" {
+			signingRegion = input.Region
+		}
+		if signingRegion == "" {
+			signingRegion = os.Getenv("AWS_REGION")
+		}
+		if signingRegion == "" {
+			signingRegion = os.Getenv("AWS_DEFAULT_REGION")
+		}
+		if signingRegion == "" {
+			signingRegion = "us-east-1" // Default TVM region
+		}
+
+		// Load AWS config for signing TVM requests
+		cfg, err := config.LoadDefaultConfig(ctx,
+			config.WithRegion(signingRegion),
+		)
+		if err != nil {
+			return 0, fmt.Errorf("failed to load AWS config for TVM signing: %w", err)
+		}
+
 		// Collect device ID for MDM-based posture verification
 		// TVM will use this to query MDM for actual device posture
 		deviceID, deviceErr := device.GetDeviceID()
@@ -111,6 +139,29 @@ See: https://github.com/avishayil/sentinel/blob/main/docs/TVM_SETUP.md`, input.P
 			}
 		}
 
+		// Create SigV4 transport and proxy
+		sigv4Transport := proxy.NewSigV4Transport(cfg.Credentials, signingRegion)
+		tvmProxy, err := proxy.NewTVMProxy(tvmURL, sigv4Transport)
+		if err != nil {
+			return 0, fmt.Errorf("failed to create TVM proxy: %w", err)
+		}
+
+		// Start proxy in background goroutine
+		go func() {
+			if err := tvmProxy.Serve(); err != http.ErrServerClosed {
+				log.Printf("TVM proxy error: %v", err)
+			}
+		}()
+
+		// Defer graceful shutdown with 5-second timeout
+		defer func() {
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := tvmProxy.Shutdown(shutdownCtx); err != nil {
+				log.Printf("Warning: TVM proxy shutdown error: %v", err)
+			}
+		}()
+
 		// Default to shell if no command specified
 		command := input.Command
 		if command == "" {
@@ -120,15 +171,17 @@ See: https://github.com/avishayil/sentinel/blob/main/docs/TVM_SETUP.md`, input.P
 		// Prepare subprocess environment
 		cmdEnv := createEnv(input.ProfileName, input.Region, "")
 
-		// Set AWS_CONTAINER_CREDENTIALS_FULL_URI to point to TVM
+		// Set AWS_CONTAINER_CREDENTIALS_FULL_URI to point to localhost proxy
 		// AWS SDK handles credential refresh automatically
-		cmdEnv.Set("AWS_CONTAINER_CREDENTIALS_FULL_URI", tvmURL)
+		cmdEnv.Set("AWS_CONTAINER_CREDENTIALS_FULL_URI", tvmProxy.BaseURL())
+		// Set authorization token for proxy authentication
+		cmdEnv.Set("AWS_CONTAINER_AUTHORIZATION_TOKEN", tvmProxy.AuthToken())
 
 		// Prevent AWS SDK from reading config files - use container credentials only
 		cmdEnv.Set("AWS_CONFIG_FILE", "/dev/null")
 		cmdEnv.Set("AWS_SHARED_CREDENTIALS_FILE", "/dev/null")
 
-		log.Printf("Using remote TVM at %s for profile %s", input.RemoteServer, input.ProfileName)
+		log.Printf("TVM proxy listening on %s for profile %s", tvmProxy.BaseURL(), input.ProfileName)
 
 		return runSubProcess(command, input.Args, cmdEnv)
 	}
