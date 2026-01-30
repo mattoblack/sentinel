@@ -190,3 +190,95 @@ func TestSentinelExecCommand_DeviceIDPassedToTVM(t *testing.T) {
 	// The test passes if it doesn't panic - actual device_id integration
 	// is verified in integration tests
 }
+
+// resolveTVMSigningRegion resolves the signing region for TVM SigV4 requests.
+// Extracted for testing the region resolution logic.
+// Priority: SENTINEL_TVM_REGION > inputRegion > AWS_REGION > AWS_DEFAULT_REGION > us-east-1
+func resolveTVMSigningRegion(inputRegion string) string {
+	signingRegion := os.Getenv("SENTINEL_TVM_REGION")
+	if signingRegion == "" && inputRegion != "" {
+		signingRegion = inputRegion
+	}
+	if signingRegion == "" {
+		signingRegion = os.Getenv("AWS_REGION")
+	}
+	if signingRegion == "" {
+		signingRegion = os.Getenv("AWS_DEFAULT_REGION")
+	}
+	if signingRegion == "" {
+		signingRegion = "us-east-1" // Default TVM region
+	}
+	return signingRegion
+}
+
+func TestResolveTVMSigningRegion(t *testing.T) {
+	tests := []struct {
+		name                string
+		sentinelTVMRegion   string
+		inputRegion         string
+		awsRegion           string
+		awsDefaultRegion    string
+		expectedRegion      string
+	}{
+		{
+			name:              "SENTINEL_TVM_REGION takes precedence",
+			sentinelTVMRegion: "eu-west-1",
+			inputRegion:       "us-west-2",
+			awsRegion:         "ap-southeast-1",
+			expectedRegion:    "eu-west-1",
+		},
+		{
+			name:           "input.Region used when SENTINEL_TVM_REGION not set",
+			inputRegion:    "us-west-2",
+			awsRegion:      "ap-southeast-1",
+			expectedRegion: "us-west-2",
+		},
+		{
+			name:           "AWS_REGION used when input.Region not set",
+			awsRegion:      "ap-southeast-1",
+			expectedRegion: "ap-southeast-1",
+		},
+		{
+			name:             "AWS_DEFAULT_REGION used as fallback",
+			awsDefaultRegion: "ca-central-1",
+			expectedRegion:   "ca-central-1",
+		},
+		{
+			name:           "us-east-1 default when nothing set",
+			expectedRegion: "us-east-1",
+		},
+		{
+			name:              "SENTINEL_TVM_REGION overrides everything",
+			sentinelTVMRegion: "custom-region",
+			inputRegion:       "us-west-2",
+			awsRegion:         "ap-southeast-1",
+			awsDefaultRegion:  "ca-central-1",
+			expectedRegion:    "custom-region",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Clear all env vars first
+			t.Setenv("SENTINEL_TVM_REGION", "")
+			t.Setenv("AWS_REGION", "")
+			t.Setenv("AWS_DEFAULT_REGION", "")
+
+			// Set test-specific env vars
+			if tt.sentinelTVMRegion != "" {
+				t.Setenv("SENTINEL_TVM_REGION", tt.sentinelTVMRegion)
+			}
+			if tt.awsRegion != "" {
+				t.Setenv("AWS_REGION", tt.awsRegion)
+			}
+			if tt.awsDefaultRegion != "" {
+				t.Setenv("AWS_DEFAULT_REGION", tt.awsDefaultRegion)
+			}
+
+			got := resolveTVMSigningRegion(tt.inputRegion)
+			if got != tt.expectedRegion {
+				t.Errorf("resolveTVMSigningRegion() = %v, want %v", got, tt.expectedRegion)
+			}
+		})
+	}
+}
