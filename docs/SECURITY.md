@@ -149,6 +149,234 @@ Run security tests locally:
 go test ./... -run Security
 ```
 
+## Threat Model
+
+### The Core Security Principle
+
+Sentinel's security model is built on a fundamental insight:
+
+```
+Local machine compromised?
+├── Attacker can read env vars
+├── Attacker can read process memory
+├── Attacker can keylog your SSO
+└── You're compromised for THAT session
+
+BUT...
+
+Lambda TVM checks things the client CAN'T fake:
+├── SSO identity → AWS STS verified, not client
+├── Device posture → Lambda calls MDM API directly
+├── Time restrictions → Lambda's clock, not yours
+├── IP/Geo restrictions → Lambda sees real source IP
+├── Policy evaluation → SSM, locked by SCP
+└── NONE OF THIS CAN BE FAKED BY CLIENT
+```
+
+**The Win:** Policy enforcement is server-side. An attacker can't bypass time windows, device compliance, or IP restrictions even if they compromise your machine.
+
+### What Sentinel Protects Against
+
+#### ✓ Malicious Admin (Insider Threat)
+
+```
+Without Sentinel:
+├── Admin has IAM access
+├── Creates long-lived access keys
+├── Uses whenever, wherever
+├── No audit trail of WHY
+└── "I needed them for testing" 🤷
+
+With Sentinel TVM:
+├── Admin calls TVM
+├── Lambda: "It's 3am, policy denies (time window)"
+├── Lambda: "Your device isn't MDM-compliant"
+├── Lambda: "Source IP is from Russia, blocked"
+├── Admin: Can't fake any of these checks
+└── Forced to follow policy or no credentials
+```
+
+**Defense:** Server-side policy evaluation prevents admins from bypassing time, device, or geo restrictions.
+
+#### ✓ Stolen SSO Session
+
+```
+Without Sentinel:
+├── Attacker has SSO session
+├── Gets AWS creds directly via STS
+├── Uses from any device, any time
+└── You find out in CloudTrail... eventually
+
+With Sentinel TVM:
+├── Attacker has SSO session
+├── Calls TVM
+├── Lambda: "Device ID doesn't match enrolled devices"
+├── Lambda: "MDM reports device not enrolled"
+├── Lambda: "Geo anomaly: usual location US, now Russia"
+├── DENIED
+└── Attacker has session but can't get credentials
+```
+
+**Defense:** Device binding and posture verification prevent stolen sessions from being used on different devices.
+
+#### ✓ Policy Bypass Attempts
+
+```
+Without Sentinel:
+├── Developer wants prod access
+├── Policy says "business hours only"
+├── Developer: Creates IAM access key
+├── Developer: Uses key at midnight
+└── Policy bypassed
+
+With Sentinel TVM:
+├── Developer wants prod access at midnight
+├── Calls TVM
+├── Lambda: "Policy denies (outside business hours)"
+├── Developer: Can't fake Lambda's clock
+└── Policy enforced, no bypass possible
+```
+
+**Defense:** Lambda evaluates policy using its own clock and environment, not client-provided values.
+
+#### ✓ Credential Theft Risk Reduction
+
+```
+Without Sentinel:
+├── Long-lived IAM keys in ~/.aws/credentials
+├── Malware on laptop
+├── Reads credential file
+├── Exfiltrates to attacker
+├── Attacker uses from anywhere, indefinitely
+└── Game over
+
+With Sentinel TVM:
+├── No stored credentials (TVM issues on-demand)
+├── Malware on laptop
+├── Reads... nothing (no static credentials)
+├── Has to call TVM for each credential request
+├── Lambda: "Device shows malware detected (MDM)"
+├── Lambda: "Unusual access pattern detected"
+├── DENIED + alert triggered
+└── Malware can't get credentials to exfiltrate
+```
+
+**Defense:** No long-lived credentials to steal. Short-lived credentials (15 min) limit blast radius. Device posture can detect compromised machines.
+
+### What Sentinel Does NOT Protect Against
+
+#### ✗ Local Machine Compromise (Active Session)
+
+If an attacker compromises your machine **while you have active credentials**, they can:
+- Read credentials from process memory
+- Read AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY environment variables
+- Use credentials until they expire (max 15 minutes for TVM)
+
+**Why this is acceptable:**
+- Credentials expire quickly (15 min vs. years for IAM keys)
+- SourceIdentity stamps every action with your identity for audit
+- Device posture can detect compromise and block future requests
+- This is the "you're compromised for THAT session" scenario
+
+**Mitigation:**
+- Short credential TTL limits window of exposure
+- Device posture verification can detect malware
+- Real-time session revocation (`sentinel server-sessions revoke`)
+- CloudTrail + SourceIdentity provides audit trail
+
+#### ✗ AWS Account Root Compromise
+
+If an attacker gains AWS root account access, they can:
+- Disable Sentinel Lambda TVM
+- Modify SSM policies
+- Remove SCP enforcement
+
+**Mitigation:**
+- Protect root account with MFA and limited access
+- Use AWS Organizations SCP to restrict root actions
+- Monitor root account usage with CloudTrail alarms
+
+#### ✗ Lambda Function Compromise
+
+If an attacker compromises the Lambda TVM function itself:
+- They control the policy enforcement logic
+- They can issue credentials bypassing policy
+
+**Mitigation:**
+- Lambda execution role follows least privilege
+- Lambda code is immutable (deploy-only, not editable)
+- CloudWatch Logs capture all TVM requests
+- SCP can restrict Lambda function modifications
+
+### The Honest Security Model
+
+```
+What client can fake:
+├── Local files
+├── Local env vars
+├── Local processes
+├── System clock
+└── Anything on YOUR machine
+
+What client CAN'T fake:
+├── SSO identity (AWS STS verifies)
+├── MDM compliance (Lambda asks Intune/Jamf directly)
+├── Time (Lambda's clock)
+├── IP/Geo (Lambda sees real source IP)
+├── Policy (SSM, locked by SCP)
+├── Device attestation (TPM signature verification)
+└── Anything the LAMBDA checks
+```
+
+**The One-Liner:** "Yes, local machine security is imperfect. The win is: Lambda checks things the client can't fake. Policy is enforced server-side, not hoped-for client-side."
+
+### Defense in Depth
+
+Sentinel provides security through multiple layers:
+
+```
+Layer 1: Client-side (helpful but bypassable if machine compromised)
+├── No stored credentials (TVM issues on-demand)
+├── Short TTL (15 min max)
+└── SourceIdentity stamping
+
+Layer 2: Lambda TVM (unfakeable by client)
+├── SSO identity verification via AWS STS
+├── Device posture via MDM API
+├── Time-based restrictions
+├── IP/Geo restrictions
+├── Policy evaluation from SSM
+└── Real-time session tracking
+
+Layer 3: AWS-native enforcement (organization-wide)
+├── IAM trust policies require SourceIdentity
+├── SCP blocks direct AssumeRole
+├── SCP locks policy modifications
+└── CloudTrail captures all actions
+
+Layer 4: Detection & Response
+├── CloudTrail correlation (SourceIdentity)
+├── Session compliance auditing
+├── Untracked session detection
+└── Real-time revocation
+```
+
+**Key Insight:** We don't claim "unhackable." We claim "unfakeable at the policy layer." That's the win.
+
+### Comparison: Traditional IAM Keys vs Sentinel TVM
+
+| Threat | IAM Access Keys | Sentinel TVM |
+|--------|----------------|--------------|
+| Stolen credentials | ✗ Works indefinitely | ✓ Expires in 15 min, device-bound |
+| Policy bypass | ✗ No enforcement | ✓ Server-side policy, unfakeable |
+| After-hours access | ✗ Works 24/7 | ✓ Time windows enforced |
+| Compromised device | ✗ Works from anywhere | ✓ MDM can block non-compliant device |
+| Geo anomaly | ✗ No detection | ✓ IP restrictions enforced |
+| Audit trail | Partial (CloudTrail only) | Complete (decision logs + CloudTrail) |
+| Revocation | ✗ Manual key rotation | ✓ Real-time session revocation |
+
+**Bottom Line:** Sentinel doesn't make machines unhackable. It makes policy enforcement unfakeable. That's 100x better than static IAM keys.
+
 ## Security Best Practices
 
 ### Trust Model
