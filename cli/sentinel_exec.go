@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"net/http"
 	"net/url"
 	"os"
 	"time"
@@ -12,7 +11,6 @@ import (
 	"github.com/alecthomas/kingpin/v2"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/byteness/aws-vault/v7/device"
-	"github.com/byteness/aws-vault/v7/sentinel/proxy"
 )
 
 // SentinelExecCommandInput contains the input for the sentinel exec command.
@@ -95,19 +93,7 @@ See: https://github.com/avishayil/sentinel/blob/main/docs/TVM_SETUP.md`, input.P
 
 		// Resolve signing region for SigV4 (TVM API Gateway region)
 		// Priority: SENTINEL_TVM_REGION > input.Region > AWS_REGION > AWS_DEFAULT_REGION > us-east-1
-		signingRegion := os.Getenv("SENTINEL_TVM_REGION")
-		if signingRegion == "" && input.Region != "" {
-			signingRegion = input.Region
-		}
-		if signingRegion == "" {
-			signingRegion = os.Getenv("AWS_REGION")
-		}
-		if signingRegion == "" {
-			signingRegion = os.Getenv("AWS_DEFAULT_REGION")
-		}
-		if signingRegion == "" {
-			signingRegion = "us-east-1" // Default TVM region
-		}
+		signingRegion := resolveTVMSigningRegion(input.Region)
 
 		// Load AWS config for signing TVM requests
 		cfg, err := config.LoadDefaultConfig(ctx,
@@ -124,43 +110,22 @@ See: https://github.com/avishayil/sentinel/blob/main/docs/TVM_SETUP.md`, input.P
 			log.Printf("Warning: failed to collect device ID: %v (continuing without device posture)", deviceErr)
 		}
 
-		// Build TVM URL with device_id if available
-		tvmURL := input.RemoteServer
-		if deviceID != "" {
-			parsedURL, parseErr := url.Parse(input.RemoteServer)
-			if parseErr != nil {
-				log.Printf("Warning: failed to parse remote server URL: %v", parseErr)
-			} else {
-				queryParams := parsedURL.Query()
-				queryParams.Set("device_id", deviceID)
-				parsedURL.RawQuery = queryParams.Encode()
-				tvmURL = parsedURL.String()
-				log.Printf("Including device_id in remote TVM request")
-			}
-		}
+		// Build TVM URL with profile parameter
+		tvmURL := buildTVMURL(input.RemoteServer, input.ProfileName)
 
-		// Create SigV4 transport and proxy
-		sigv4Transport := proxy.NewSigV4Transport(cfg.Credentials, signingRegion)
-		tvmProxy, err := proxy.NewTVMProxy(tvmURL, sigv4Transport)
+		// Create credential client
+		client := NewRemoteCredentialClient(tvmURL, "")
+		client.DeviceID = deviceID
+		client.AWSConfig = &cfg
+
+		// Fetch credentials from TVM
+		creds, err := client.GetCredentials(ctx)
 		if err != nil {
-			return 0, fmt.Errorf("failed to create TVM proxy: %w", err)
+			return 0, fmt.Errorf("failed to fetch credentials from TVM: %w", err)
 		}
 
-		// Start proxy in background goroutine
-		go func() {
-			if err := tvmProxy.Serve(); err != http.ErrServerClosed {
-				log.Printf("TVM proxy error: %v", err)
-			}
-		}()
-
-		// Defer graceful shutdown with 5-second timeout
-		defer func() {
-			shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			if err := tvmProxy.Shutdown(shutdownCtx); err != nil {
-				log.Printf("Warning: TVM proxy shutdown error: %v", err)
-			}
-		}()
+		log.Printf("Successfully fetched credentials from TVM for profile %s (expires: %s)",
+			input.ProfileName, creds.Expiration.Format(time.RFC3339))
 
 		// Default to shell if no command specified
 		command := input.Command
@@ -171,18 +136,51 @@ See: https://github.com/avishayil/sentinel/blob/main/docs/TVM_SETUP.md`, input.P
 		// Prepare subprocess environment
 		cmdEnv := createEnv(input.ProfileName, input.Region, "")
 
-		// Set AWS_CONTAINER_CREDENTIALS_FULL_URI to point to localhost proxy
-		// AWS SDK handles credential refresh automatically
-		cmdEnv.Set("AWS_CONTAINER_CREDENTIALS_FULL_URI", tvmProxy.BaseURL())
-		// Set authorization token for proxy authentication
-		cmdEnv.Set("AWS_CONTAINER_AUTHORIZATION_TOKEN", tvmProxy.AuthToken())
-
-		// Prevent AWS SDK from reading config files - use container credentials only
-		cmdEnv.Set("AWS_CONFIG_FILE", "/dev/null")
-		cmdEnv.Set("AWS_SHARED_CREDENTIALS_FILE", "/dev/null")
-
-		log.Printf("TVM proxy listening on %s for profile %s", tvmProxy.BaseURL(), input.ProfileName)
+		// Set AWS credentials directly as environment variables
+		cmdEnv.Set("AWS_ACCESS_KEY_ID", creds.AccessKeyID)
+		cmdEnv.Set("AWS_SECRET_ACCESS_KEY", creds.SecretAccessKey)
+		cmdEnv.Set("AWS_SESSION_TOKEN", creds.SessionToken)
+		if input.Region != "" {
+			cmdEnv.Set("AWS_REGION", input.Region)
+		}
 
 		return runSubProcess(command, input.Args, cmdEnv)
 	}
+}
+
+// buildTVMURL constructs the TVM URL with profile parameter.
+// Device ID is set separately via RemoteCredentialClient.DeviceID.
+func buildTVMURL(baseURL, profile string) string {
+	parsedURL, err := url.Parse(baseURL)
+	if err != nil {
+		// Return baseURL if parsing fails - will error later
+		return baseURL
+	}
+
+	queryParams := parsedURL.Query()
+	queryParams.Set("profile", profile)
+	// Note: deviceID is handled by RemoteCredentialClient.DeviceID field
+	// to avoid duplication
+	parsedURL.RawQuery = queryParams.Encode()
+
+	return parsedURL.String()
+}
+
+// resolveTVMSigningRegion resolves the signing region for TVM SigV4 requests.
+// Priority: SENTINEL_TVM_REGION > inputRegion > AWS_REGION > AWS_DEFAULT_REGION > us-east-1
+func resolveTVMSigningRegion(inputRegion string) string {
+	signingRegion := os.Getenv("SENTINEL_TVM_REGION")
+	if signingRegion == "" && inputRegion != "" {
+		signingRegion = inputRegion
+	}
+	if signingRegion == "" {
+		signingRegion = os.Getenv("AWS_REGION")
+	}
+	if signingRegion == "" {
+		signingRegion = os.Getenv("AWS_DEFAULT_REGION")
+	}
+	if signingRegion == "" {
+		signingRegion = "us-east-1" // Default TVM region
+	}
+	return signingRegion
 }

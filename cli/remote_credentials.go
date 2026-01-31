@@ -21,6 +21,7 @@ type RemoteCredentialClient struct {
 	AuthToken  string       // Optional auth token for local server mode (empty = use SigV4)
 	HTTPClient *http.Client // HTTP client (nil = use default)
 	DeviceID   string       // Optional device identifier for MDM-based posture verification (64-char lowercase hex)
+	AWSConfig  *aws.Config  // Optional AWS config for SigV4 signing (nil = use default)
 }
 
 // RemoteCredentialResult contains credentials fetched from the remote TVM.
@@ -77,8 +78,16 @@ func (c *RemoteCredentialClient) GetCredentials(ctx context.Context) (*RemoteCre
 		req.Header.Set("Authorization", "Bearer "+c.AuthToken)
 	} else {
 		// API Gateway mode: use SigV4 signing
-		if err := c.signRequest(ctx, req); err != nil {
-			return nil, fmt.Errorf("failed to sign request: %w", err)
+		if c.AWSConfig != nil {
+			// Use provided AWS config
+			if err := c.signRequestWithConfig(ctx, req, *c.AWSConfig); err != nil {
+				return nil, fmt.Errorf("failed to sign request: %w", err)
+			}
+		} else {
+			// Load default config
+			if err := c.signRequest(ctx, req); err != nil {
+				return nil, fmt.Errorf("failed to sign request: %w", err)
+			}
 		}
 	}
 

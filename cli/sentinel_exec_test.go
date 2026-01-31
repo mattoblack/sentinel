@@ -61,9 +61,10 @@ func Example_sentinelExecCommand() {
 	//   sentinel exec --profile myprofile --remote-server https://tvm.example.com -- aws s3 ls
 	//
 	// This will:
-	// 1. Set AWS_CONTAINER_CREDENTIALS_FULL_URI to the TVM URL
-	// 2. Execute "aws s3 ls" which will request credentials from TVM
-	// 3. TVM evaluates policy and returns credentials if allowed
+	// 1. Fetch credentials from TVM via direct HTTPS request
+	// 2. Set AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN
+	// 3. Execute "aws s3 ls" which uses the environment credentials
+	// 4. TVM evaluates policy and returns credentials if allowed
 }
 
 func TestSentinelExecCommand_RequiresRemoteServer(t *testing.T) {
@@ -191,24 +192,53 @@ func TestSentinelExecCommand_DeviceIDPassedToTVM(t *testing.T) {
 	// is verified in integration tests
 }
 
-// resolveTVMSigningRegion resolves the signing region for TVM SigV4 requests.
-// Extracted for testing the region resolution logic.
-// Priority: SENTINEL_TVM_REGION > inputRegion > AWS_REGION > AWS_DEFAULT_REGION > us-east-1
-func resolveTVMSigningRegion(inputRegion string) string {
-	signingRegion := os.Getenv("SENTINEL_TVM_REGION")
-	if signingRegion == "" && inputRegion != "" {
-		signingRegion = inputRegion
+func TestBuildTVMURL(t *testing.T) {
+	tests := []struct {
+		name    string
+		baseURL string
+		profile string
+		want    string
+	}{
+		{
+			name:    "basic profile",
+			baseURL: "https://api.example.com",
+			profile: "dev",
+			want:    "https://api.example.com?profile=dev",
+		},
+		{
+			name:    "profile with existing query params",
+			baseURL: "https://api.example.com?foo=bar",
+			profile: "prod",
+			want:    "https://api.example.com?foo=bar&profile=prod",
+		},
+		{
+			name:    "profile with special characters",
+			baseURL: "https://api.example.com",
+			profile: "my-profile-123",
+			want:    "https://api.example.com?profile=my-profile-123",
+		},
+		{
+			name:    "invalid URL returns original",
+			baseURL: "://invalid",
+			profile: "dev",
+			want:    "://invalid",
+		},
+		{
+			name:    "Lambda function URL",
+			baseURL: "https://xxx.lambda-url.us-east-1.on.aws",
+			profile: "production",
+			want:    "https://xxx.lambda-url.us-east-1.on.aws?profile=production",
+		},
 	}
-	if signingRegion == "" {
-		signingRegion = os.Getenv("AWS_REGION")
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := buildTVMURL(tt.baseURL, tt.profile)
+			if got != tt.want {
+				t.Errorf("buildTVMURL() = %v, want %v", got, tt.want)
+			}
+		})
 	}
-	if signingRegion == "" {
-		signingRegion = os.Getenv("AWS_DEFAULT_REGION")
-	}
-	if signingRegion == "" {
-		signingRegion = "us-east-1" // Default TVM region
-	}
-	return signingRegion
 }
 
 func TestResolveTVMSigningRegion(t *testing.T) {
