@@ -568,3 +568,247 @@ func TestPolicySignCommand_OutputFilePermissions(t *testing.T) {
 		t.Errorf("Signature output file should have %o permissions (SEC-03), got %o", expectedPerm, actualPerm)
 	}
 }
+
+// ============================================================================
+// TestPolicySignCommand_ErrorMessages - Error Message Quality Tests
+// ============================================================================
+
+func TestPolicySignCommand_ErrorMessages_Actionable(t *testing.T) {
+	testCases := []struct {
+		name        string
+		setupPolicy func() string
+		setupKMS    func() *testutil.MockKMSClient
+		keyID       string
+		mustContain []string
+		description string
+	}{
+		{
+			name: "KMS AccessDenied",
+			setupPolicy: func() string {
+				return validPolicyYAML()
+			},
+			setupKMS: func() *testutil.MockKMSClient {
+				return &testutil.MockKMSClient{
+					SignFunc: func(ctx context.Context, params *kms.SignInput, optFns ...func(*kms.Options)) (*kms.SignOutput, error) {
+						return nil, errors.New("AccessDeniedException: User is not authorized to perform: kms:Sign")
+					},
+				}
+			},
+			keyID:       "alias/test-key",
+			mustContain: []string{"failed to sign policy", "kms:Sign"},
+			description: "KMS access denied should mention kms:Sign permission",
+		},
+		{
+			name: "KMS key not found",
+			setupPolicy: func() string {
+				return validPolicyYAML()
+			},
+			setupKMS: func() *testutil.MockKMSClient {
+				return &testutil.MockKMSClient{
+					SignFunc: func(ctx context.Context, params *kms.SignInput, optFns ...func(*kms.Options)) (*kms.SignOutput, error) {
+						return nil, errors.New("NotFoundException: Key 'arn:aws:kms:us-east-1:123456789012:key/nonexistent' does not exist")
+					},
+				}
+			},
+			keyID:       "arn:aws:kms:us-east-1:123456789012:key/nonexistent",
+			mustContain: []string{"failed to sign policy", "does not exist"},
+			description: "Key not found should mention the key doesn't exist",
+		},
+		{
+			name: "Invalid policy file (not YAML)",
+			setupPolicy: func() string {
+				return "{ this is not valid YAML or JSON }"
+			},
+			setupKMS: func() *testutil.MockKMSClient {
+				return &testutil.MockKMSClient{}
+			},
+			keyID:       "alias/test-key",
+			mustContain: []string{"parse error"},
+			description: "Non-YAML policy should produce parse error",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			policyContent := tc.setupPolicy()
+			policyFile := createTempPolicyFile(t, policyContent)
+			defer os.Remove(policyFile)
+
+			var stdout, stderr bytes.Buffer
+
+			mockKMS := tc.setupKMS()
+
+			input := PolicySignCommandInput{
+				PolicyFile: policyFile,
+				KeyID:      tc.keyID,
+				Stdout:     &stdout,
+				Stderr:     &stderr,
+				KMSClient:  mockKMS,
+			}
+
+			exitCode, err := PolicySignCommand(context.Background(), input)
+			if err != nil {
+				t.Errorf("unexpected fatal error: %v", err)
+			}
+			if exitCode != 1 {
+				t.Errorf("exitCode = %d, want 1 for error case", exitCode)
+			}
+
+			output := stderr.String()
+			for _, expectedText := range tc.mustContain {
+				if !strings.Contains(output, expectedText) {
+					t.Errorf("error message should contain %q\nGot: %s", expectedText, output)
+				}
+			}
+		})
+	}
+}
+
+func TestPolicyVerifyCommand_ErrorMessages_Actionable(t *testing.T) {
+	testCases := []struct {
+		name        string
+		setupPolicy func() string
+		setupSig    func() string
+		setupKMS    func() *testutil.MockKMSClient
+		keyID       string
+		mustContain []string
+		description string
+	}{
+		{
+			name: "Signature mismatch",
+			setupPolicy: func() string {
+				return validPolicyYAML()
+			},
+			setupSig: func() string {
+				policyYAML := validPolicyYAML()
+				sigOutput := SignatureOutput{
+					Signature: base64.StdEncoding.EncodeToString([]byte("wrong-signature")),
+					Metadata: policy.SignatureMetadata{
+						KeyID:      "alias/test-key",
+						Algorithm:  "RSASSA_PSS_SHA_256",
+						PolicyHash: policy.ComputePolicyHash([]byte(policyYAML)),
+					},
+				}
+				sigJSON, _ := json.Marshal(sigOutput)
+				return string(sigJSON)
+			},
+			setupKMS: func() *testutil.MockKMSClient {
+				return &testutil.MockKMSClient{
+					VerifyFunc: func(ctx context.Context, params *kms.VerifyInput, optFns ...func(*kms.Options)) (*kms.VerifyOutput, error) {
+						return &kms.VerifyOutput{SignatureValid: false}, nil
+					},
+				}
+			},
+			keyID:       "alias/test-key",
+			mustContain: []string{"Signature invalid"},
+			description: "Invalid signature should be clearly stated",
+		},
+		{
+			name: "Signature file not found",
+			setupPolicy: func() string {
+				return validPolicyYAML()
+			},
+			setupSig: func() string {
+				return "" // Will use non-existent path
+			},
+			setupKMS: func() *testutil.MockKMSClient {
+				return &testutil.MockKMSClient{}
+			},
+			keyID:       "alias/test-key",
+			mustContain: []string{"signature file not found"},
+			description: "Missing signature file should be clearly stated",
+		},
+		{
+			name: "Invalid signature JSON",
+			setupPolicy: func() string {
+				return validPolicyYAML()
+			},
+			setupSig: func() string {
+				return "not valid json at all"
+			},
+			setupKMS: func() *testutil.MockKMSClient {
+				return &testutil.MockKMSClient{}
+			},
+			keyID:       "alias/test-key",
+			mustContain: []string{"failed to parse signature file"},
+			description: "Invalid JSON in signature file should produce parse error",
+		},
+		{
+			name: "KMS Verify error",
+			setupPolicy: func() string {
+				return validPolicyYAML()
+			},
+			setupSig: func() string {
+				policyYAML := validPolicyYAML()
+				sigOutput := SignatureOutput{
+					Signature: base64.StdEncoding.EncodeToString([]byte("signature")),
+					Metadata: policy.SignatureMetadata{
+						KeyID:      "alias/test-key",
+						Algorithm:  "RSASSA_PSS_SHA_256",
+						PolicyHash: policy.ComputePolicyHash([]byte(policyYAML)),
+					},
+				}
+				sigJSON, _ := json.Marshal(sigOutput)
+				return string(sigJSON)
+			},
+			setupKMS: func() *testutil.MockKMSClient {
+				return &testutil.MockKMSClient{
+					VerifyFunc: func(ctx context.Context, params *kms.VerifyInput, optFns ...func(*kms.Options)) (*kms.VerifyOutput, error) {
+						return nil, errors.New("AccessDeniedException: User is not authorized to perform: kms:Verify")
+					},
+				}
+			},
+			keyID:       "alias/test-key",
+			mustContain: []string{"failed to verify signature", "AccessDeniedException"},
+			description: "KMS verify access denied should be surfaced",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			policyContent := tc.setupPolicy()
+			policyFile := createTempPolicyFile(t, policyContent)
+			defer os.Remove(policyFile)
+
+			var sigFile string
+			if tc.setupSig != nil {
+				sigContent := tc.setupSig()
+				if sigContent != "" {
+					sigFile = createTempPolicyFile(t, sigContent)
+					defer os.Remove(sigFile)
+				} else {
+					sigFile = "/nonexistent/sig.json"
+				}
+			}
+
+			var stdout, stderr bytes.Buffer
+
+			mockKMS := tc.setupKMS()
+
+			input := PolicyVerifyCommandInput{
+				PolicyFile:    policyFile,
+				KeyID:         tc.keyID,
+				SignatureFile: sigFile,
+				Stdout:        &stdout,
+				Stderr:        &stderr,
+				KMSClient:     mockKMS,
+			}
+
+			exitCode, err := PolicyVerifyCommand(context.Background(), input)
+			if err != nil {
+				t.Errorf("unexpected fatal error: %v", err)
+			}
+			if exitCode != 1 {
+				t.Errorf("exitCode = %d, want 1 for error case", exitCode)
+			}
+
+			// Check both stdout and stderr for error messages
+			output := stdout.String() + stderr.String()
+			for _, expectedText := range tc.mustContain {
+				if !strings.Contains(output, expectedText) {
+					t.Errorf("error message should contain %q\nGot: %s", expectedText, output)
+				}
+			}
+		})
+	}
+}

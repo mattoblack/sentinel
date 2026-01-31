@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/kms"
@@ -2494,5 +2495,460 @@ func TestPolicyPullCommand_OutputFilePermissions(t *testing.T) {
 	actualPerm := info.Mode().Perm()
 	if actualPerm != expectedPerm {
 		t.Errorf("Policy output file should have %o permissions (SEC-03), got %o", expectedPerm, actualPerm)
+	}
+}
+
+// ============================================================================
+// TestPolicyCommand_ErrorMessages - Error Message Quality Tests
+// ============================================================================
+
+func TestPolicyCommand_ErrorMessages_Actionable(t *testing.T) {
+	testCases := []struct {
+		name        string
+		command     string
+		setupMock   func() *MockSSMClient
+		setupInput  func() interface{}
+		mustContain []string
+		description string
+	}{
+		{
+			name:    "pull - SSM ParameterNotFound",
+			command: "pull",
+			setupMock: func() *MockSSMClient {
+				return &MockSSMClient{
+					Policies: map[string]string{}, // Empty - returns ParameterNotFound
+				}
+			},
+			setupInput: func() interface{} {
+				stderr, _ := os.CreateTemp("", "stderr")
+				stdout, _ := os.CreateTemp("", "stdout")
+				return PolicyPullCommandInput{
+					Profile:   "nonexistent-profile",
+					Stdout:    stdout,
+					Stderr:    stderr,
+					SSMClient: nil, // Will be set in test
+				}
+			},
+			mustContain: []string{"not found", "nonexistent-profile"},
+			description: "Pull from non-existent profile should mention profile name",
+		},
+		{
+			name:    "pull - SSM AccessDenied",
+			command: "pull",
+			setupMock: func() *MockSSMClient {
+				return &MockSSMClient{
+					GetParameterFunc: func(ctx context.Context, params *ssm.GetParameterInput, optFns ...func(*ssm.Options)) (*ssm.GetParameterOutput, error) {
+						return nil, errors.New("AccessDeniedException: User is not authorized to perform: ssm:GetParameter")
+					},
+				}
+			},
+			setupInput: func() interface{} {
+				stderr, _ := os.CreateTemp("", "stderr")
+				stdout, _ := os.CreateTemp("", "stdout")
+				return PolicyPullCommandInput{
+					Profile:   "prod",
+					Stdout:    stdout,
+					Stderr:    stderr,
+					SSMClient: nil,
+				}
+			},
+			mustContain: []string{"failed to load policy", "permission"},
+			description: "SSM access denied should mention permissions",
+		},
+		{
+			name:    "push - Invalid YAML syntax",
+			command: "push",
+			setupMock: func() *MockSSMClient {
+				return &MockSSMClient{}
+			},
+			setupInput: func() interface{} {
+				// Create file with invalid YAML
+				invalidYAML := `version: "1"
+rules:
+  - name: test
+  effect: allow  # wrong indentation - parse error
+`
+				policyFile := createTempPolicyFile(t, invalidYAML)
+				stderr, _ := os.CreateTemp("", "stderr")
+				return PolicyPushCommandInput{
+					Profile:   "dev",
+					InputFile: policyFile,
+					Force:     true,
+					Stderr:    stderr,
+					SSMClient: nil,
+				}
+			},
+			mustContain: []string{"parse error"},
+			description: "Parse errors should mention YAML syntax",
+		},
+		{
+			name:    "push - Invalid schema version",
+			command: "push",
+			setupMock: func() *MockSSMClient {
+				return &MockSSMClient{}
+			},
+			setupInput: func() interface{} {
+				// Create file with unsupported version
+				invalidVersionPolicy := `version: "99"
+rules:
+  - name: test
+    effect: allow
+    conditions:
+      profiles:
+        - "*"
+`
+				policyFile := createTempPolicyFile(t, invalidVersionPolicy)
+				stderr, _ := os.CreateTemp("", "stderr")
+				return PolicyPushCommandInput{
+					Profile:   "dev",
+					InputFile: policyFile,
+					Force:     true,
+					Stderr:    stderr,
+					SSMClient: nil,
+				}
+			},
+			mustContain: []string{"validation error", "version"},
+			description: "Invalid version should be flagged",
+		},
+		{
+			name:    "push - SSM AccessDenied",
+			command: "push",
+			setupMock: func() *MockSSMClient {
+				return &MockSSMClient{
+					PutParameterFunc: func(ctx context.Context, params *ssm.PutParameterInput, optFns ...func(*ssm.Options)) (*ssm.PutParameterOutput, error) {
+						return nil, errors.New("AccessDeniedException: User is not authorized to perform: ssm:PutParameter")
+					},
+				}
+			},
+			setupInput: func() interface{} {
+				policyFile := createTempPolicyFile(t, validPolicyYAML())
+				stderr, _ := os.CreateTemp("", "stderr")
+				return PolicyPushCommandInput{
+					Profile:   "prod",
+					InputFile: policyFile,
+					Force:     true,
+					NoBackup:  true,
+					Stderr:    stderr,
+					SSMClient: nil,
+				}
+			},
+			mustContain: []string{"failed to write policy to SSM", "permission", "ssm:PutParameter"},
+			description: "PutParameter access denied should mention required permission",
+		},
+		{
+			name:    "diff - Remote not found with local valid",
+			command: "diff",
+			setupMock: func() *MockSSMClient {
+				return &MockSSMClient{
+					Policies: map[string]string{}, // Empty - ParameterNotFound
+				}
+			},
+			setupInput: func() interface{} {
+				policyFile := createTempPolicyFile(t, validPolicyYAML())
+				stdout, _ := os.CreateTemp("", "stdout")
+				stderr, _ := os.CreateTemp("", "stderr")
+				return PolicyDiffCommandInput{
+					Profile:   "new-profile",
+					InputFile: policyFile,
+					NoColor:   true,
+					Stdout:    stdout,
+					Stderr:    stderr,
+					SSMClient: nil,
+				}
+			},
+			mustContain: []string{"+version:"}, // All additions for new policy
+			description: "Diff with missing remote should show all additions",
+		},
+		{
+			name:    "validate - Empty file",
+			command: "validate",
+			setupMock: func() *MockSSMClient {
+				return nil // Validate doesn't use SSM
+			},
+			setupInput: func() interface{} {
+				// Create empty file
+				emptyFile := createTempPolicyFile(t, "")
+				stderr, _ := os.CreateTemp("", "stderr")
+				return PolicyValidateCommandInput{
+					InputFile: emptyFile,
+					Stderr:    stderr,
+				}
+			},
+			mustContain: []string{"parse error"},
+			description: "Empty file should produce parse error",
+		},
+		{
+			name:    "validate - Valid file with warnings",
+			command: "validate",
+			setupMock: func() *MockSSMClient {
+				return nil
+			},
+			setupInput: func() interface{} {
+				// Policy with lint warnings (allow before deny)
+				policyWithWarnings := `version: "1"
+rules:
+  - name: allow-prod
+    effect: allow
+    conditions:
+      profiles:
+        - prod
+  - name: deny-prod
+    effect: deny
+    conditions:
+      profiles:
+        - prod
+`
+				warningFile := createTempPolicyFile(t, policyWithWarnings)
+				stderr, _ := os.CreateTemp("", "stderr")
+				return PolicyValidateCommandInput{
+					InputFile: warningFile,
+					Stderr:    stderr,
+				}
+			},
+			mustContain: []string{"lint:", "allow-before-deny"},
+			description: "Lint warnings should be displayed",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			mockClient := tc.setupMock()
+			input := tc.setupInput()
+
+			var exitCode int
+			var err error
+
+			switch tc.command {
+			case "pull":
+				pullInput := input.(PolicyPullCommandInput)
+				pullInput.SSMClient = mockClient
+				exitCode, err = PolicyPullCommand(context.Background(), pullInput)
+				defer os.Remove(pullInput.Stdout.Name())
+				defer os.Remove(pullInput.Stderr.Name())
+
+			case "push":
+				pushInput := input.(PolicyPushCommandInput)
+				pushInput.SSMClient = mockClient
+				exitCode, err = PolicyPushCommand(context.Background(), pushInput)
+				defer os.Remove(pushInput.InputFile)
+				defer os.Remove(pushInput.Stderr.Name())
+
+			case "diff":
+				diffInput := input.(PolicyDiffCommandInput)
+				diffInput.SSMClient = mockClient
+				exitCode, err = PolicyDiffCommand(context.Background(), diffInput)
+				defer os.Remove(diffInput.InputFile)
+				defer os.Remove(diffInput.Stdout.Name())
+				defer os.Remove(diffInput.Stderr.Name())
+
+			case "validate":
+				validateInput := input.(PolicyValidateCommandInput)
+				exitCode, err = PolicyValidateCommand(context.Background(), validateInput)
+				defer os.Remove(validateInput.InputFile)
+				defer os.Remove(validateInput.Stderr.Name())
+			}
+
+			if err != nil {
+				t.Errorf("unexpected fatal error: %v", err)
+			}
+
+			// Most error cases should return exit code 1
+			// Exception: "validate - Valid file with warnings" should return 0
+			if tc.name == "validate - Valid file with warnings" {
+				if exitCode != 0 {
+					t.Errorf("exitCode = %d, want 0 for warnings (non-fatal)", exitCode)
+				}
+			} else {
+				if exitCode != 1 && tc.name != "diff - Remote not found with local valid" {
+					t.Errorf("exitCode = %d, want 1 for error case", exitCode)
+				}
+			}
+
+			// Read output
+			var output string
+			switch tc.command {
+			case "pull":
+				pullInput := input.(PolicyPullCommandInput)
+				pullInput.Stderr.Seek(0, 0)
+				content, _ := os.ReadFile(pullInput.Stderr.Name())
+				output = string(content)
+
+			case "push":
+				pushInput := input.(PolicyPushCommandInput)
+				pushInput.Stderr.Seek(0, 0)
+				content, _ := os.ReadFile(pushInput.Stderr.Name())
+				output = string(content)
+
+			case "diff":
+				diffInput := input.(PolicyDiffCommandInput)
+				// Check stdout for diff output
+				diffInput.Stdout.Seek(0, 0)
+				content, _ := os.ReadFile(diffInput.Stdout.Name())
+				output = string(content)
+				if output == "" {
+					// Check stderr if stdout is empty
+					diffInput.Stderr.Seek(0, 0)
+					content, _ = os.ReadFile(diffInput.Stderr.Name())
+					output = string(content)
+				}
+
+			case "validate":
+				validateInput := input.(PolicyValidateCommandInput)
+				validateInput.Stderr.Seek(0, 0)
+				content, _ := os.ReadFile(validateInput.Stderr.Name())
+				output = string(content)
+			}
+
+			// Verify required text is present
+			for _, expectedText := range tc.mustContain {
+				if !strings.Contains(output, expectedText) {
+					t.Errorf("output should contain %q\nGot: %s", expectedText, output)
+				}
+			}
+		})
+	}
+}
+
+// ============================================================================
+// TestPolicyValidateCommand_EdgeCases - Edge Case Testing
+// ============================================================================
+
+func TestPolicyValidateCommand_EdgeCases(t *testing.T) {
+	testCases := []struct {
+		name           string
+		policyContent  string
+		expectedExit   int
+		mustContain    []string
+		mustNotContain []string
+		description    string
+	}{
+		{
+			name:          "Policy with only whitespace",
+			policyContent: "   \n\t\n   ",
+			expectedExit:  1,
+			mustContain:   []string{"parse error"},
+			description:   "Whitespace-only file should fail",
+		},
+		{
+			name: "Policy with valid YAML but missing version",
+			policyContent: `rules:
+  - name: test
+    effect: allow
+    conditions:
+      profiles:
+        - "*"
+`,
+			expectedExit: 1,
+			mustContain:  []string{"parse error", "missing version"},
+			description:  "Missing version field should fail validation",
+		},
+		{
+			name: "Policy with valid version but empty rules array",
+			policyContent: `version: "1"
+rules: []
+`,
+			expectedExit: 1,
+			mustContain:  []string{"validation error"},
+			description:  "Empty rules array should fail validation",
+		},
+		{
+			name: "Policy with duplicate rule names",
+			policyContent: `version: "1"
+rules:
+  - name: duplicate
+    effect: allow
+    conditions:
+      profiles:
+        - "*"
+  - name: duplicate
+    effect: deny
+    conditions:
+      profiles:
+        - "test"
+`,
+			expectedExit:   0, // Duplicate names are currently allowed (not a validation error)
+			mustContain:    []string{"Policy is valid"}, // Currently no lint for duplicates
+			mustNotContain: []string{"validation error"},
+			description:    "Duplicate rule names are allowed",
+		},
+		{
+			name: "Very large policy (1000+ rules)",
+			policyContent: func() string {
+				policy := `version: "1"
+rules:
+`
+				for i := 0; i < 1001; i++ {
+					policy += fmt.Sprintf(`  - name: rule-%d
+    effect: allow
+    conditions:
+      profiles:
+        - "profile-%d"
+`, i, i)
+				}
+				return policy
+			}(),
+			expectedExit:   0,
+			mustContain:    []string{"Policy is valid"},
+			mustNotContain: []string{"validation error"},
+			description:    "Large policy (1000+ rules) should validate quickly",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			policyFile := createTempPolicyFile(t, tc.policyContent)
+			defer os.Remove(policyFile)
+
+			stderr, err := os.CreateTemp("", "stderr")
+			if err != nil {
+				t.Fatalf("failed to create stderr: %v", err)
+			}
+			defer os.Remove(stderr.Name())
+
+			input := PolicyValidateCommandInput{
+				InputFile: policyFile,
+				Quiet:     false,
+				Stderr:    stderr,
+			}
+
+			// Time the validation for large policy test
+			start := time.Now()
+			exitCode, err := PolicyValidateCommand(context.Background(), input)
+			duration := time.Since(start)
+
+			if err != nil {
+				t.Errorf("unexpected fatal error: %v", err)
+			}
+
+			if exitCode != tc.expectedExit {
+				t.Errorf("exitCode = %d, want %d", exitCode, tc.expectedExit)
+			}
+
+			// Read stderr
+			stderr.Seek(0, 0)
+			content, _ := os.ReadFile(stderr.Name())
+			output := string(content)
+
+			// Verify required text is present
+			for _, expectedText := range tc.mustContain {
+				if !strings.Contains(output, expectedText) {
+					t.Errorf("output should contain %q\nGot: %s", expectedText, output)
+				}
+			}
+
+			// Verify prohibited text is absent
+			for _, prohibitedText := range tc.mustNotContain {
+				if strings.Contains(output, prohibitedText) {
+					t.Errorf("output should NOT contain %q\nGot: %s", prohibitedText, output)
+				}
+			}
+
+			// For large policy test, verify it completes quickly (< 1 second)
+			if tc.name == "Very large policy (1000+ rules)" {
+				if duration > time.Second {
+					t.Errorf("Large policy validation took %v, expected < 1s", duration)
+				}
+			}
+		})
 	}
 }
