@@ -879,3 +879,236 @@ region = eu-west-1
 		}
 	})
 }
+
+// ============================================================================
+// TestWhoamiCommand_ErrorMessages - Error Message Quality Tests
+// ============================================================================
+
+func TestWhoamiCommand_ErrorMessages_Actionable(t *testing.T) {
+	testCases := []struct {
+		name          string
+		setupMock     func() *mockSTSClient
+		mustContain   []string
+		description   string
+	}{
+		{
+			name: "STS access denied",
+			setupMock: func() *mockSTSClient {
+				return &mockSTSClient{
+					GetCallerIdentityFunc: func(ctx context.Context, params *sts.GetCallerIdentityInput, optFns ...func(*sts.Options)) (*sts.GetCallerIdentityOutput, error) {
+						return nil, errors.New("AccessDeniedException: User: arn:aws:iam::123456789012:user/test is not authorized to perform: sts:GetCallerIdentity")
+					},
+				}
+			},
+			mustContain: []string{"Error", "AccessDeniedException"},
+			description: "Access denied error should be displayed",
+		},
+		{
+			name: "Network connection error",
+			setupMock: func() *mockSTSClient {
+				return &mockSTSClient{
+					GetCallerIdentityFunc: func(ctx context.Context, params *sts.GetCallerIdentityInput, optFns ...func(*sts.Options)) (*sts.GetCallerIdentityOutput, error) {
+						return nil, errors.New("dial tcp: lookup sts.amazonaws.com: no such host")
+					},
+				}
+			},
+			mustContain: []string{"Error"},
+			description: "Network errors should be surfaced",
+		},
+		{
+			name: "Invalid region endpoint error",
+			setupMock: func() *mockSTSClient {
+				return &mockSTSClient{
+					GetCallerIdentityFunc: func(ctx context.Context, params *sts.GetCallerIdentityInput, optFns ...func(*sts.Options)) (*sts.GetCallerIdentityOutput, error) {
+						return nil, errors.New("invalid endpoint: could not resolve endpoint")
+					},
+				}
+			},
+			mustContain: []string{"Error", "endpoint"},
+			description: "Endpoint errors should mention endpoint/region",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			stdout, stderr, cleanup := createWhoamiTestFiles(t)
+			defer cleanup()
+
+			mockSTS := tc.setupMock()
+
+			input := WhoamiCommandInput{
+				STSClient: mockSTS,
+				Stdout:    stdout,
+				Stderr:    stderr,
+			}
+
+			err := WhoamiCommand(context.Background(), input)
+			if err == nil {
+				t.Fatal("expected error but got nil")
+			}
+
+			errOutput := readWhoamiFile(t, stderr)
+
+			for _, expectedText := range tc.mustContain {
+				if !strings.Contains(errOutput, expectedText) {
+					t.Errorf("error message should contain %q\nGot: %s", expectedText, errOutput)
+				}
+			}
+		})
+	}
+}
+
+func TestWhoamiCommand_SSOIdentity(t *testing.T) {
+	stdout, stderr, cleanup := createWhoamiTestFiles(t)
+	defer cleanup()
+
+	// SSO user ARN format
+	mockSTS := &mockSTSClient{
+		GetCallerIdentityFunc: func(ctx context.Context, params *sts.GetCallerIdentityInput, optFns ...func(*sts.Options)) (*sts.GetCallerIdentityOutput, error) {
+			return &sts.GetCallerIdentityOutput{
+				Arn:     aws.String("arn:aws:sts::123456789012:assumed-role/AWSReservedSSO_AdministratorAccess_abc123/alice@company.com"),
+				Account: aws.String("123456789012"),
+				UserId:  aws.String("AROAEXAMPLE:alice@company.com"),
+			}, nil
+		},
+	}
+
+	// Test human-readable output
+	input := WhoamiCommandInput{
+		STSClient: mockSTS,
+		Stdout:    stdout,
+		Stderr:    stderr,
+	}
+
+	err := WhoamiCommand(context.Background(), input)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	output := readWhoamiFile(t, stdout)
+
+	// Verify identity type is assumed-role (SSO users show as assumed roles)
+	if !strings.Contains(output, "assumed-role") {
+		t.Error("expected output to contain 'assumed-role' for SSO identity")
+	}
+
+	// Verify raw username is the email from session name
+	if !strings.Contains(output, "alice@company.com") {
+		t.Error("expected output to contain email 'alice@company.com'")
+	}
+
+	// Verify policy username has special characters removed
+	if !strings.Contains(output, "alicecompanycom") {
+		t.Error("expected output to contain sanitized policy username 'alicecompanycom'")
+	}
+
+	// Test JSON output
+	stdout2, stderr2, cleanup2 := createWhoamiTestFiles(t)
+	defer cleanup2()
+
+	input2 := WhoamiCommandInput{
+		STSClient:  mockSTS,
+		JSONOutput: true,
+		Stdout:     stdout2,
+		Stderr:     stderr2,
+	}
+
+	err = WhoamiCommand(context.Background(), input2)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	jsonOutput := readWhoamiFile(t, stdout2)
+	var result WhoamiResult
+	if err := json.Unmarshal([]byte(jsonOutput), &result); err != nil {
+		t.Fatalf("invalid JSON: %v", err)
+	}
+
+	if result.IdentityType != "assumed-role" {
+		t.Errorf("expected identity_type 'assumed-role', got '%s'", result.IdentityType)
+	}
+	if result.RawUsername != "alice@company.com" {
+		t.Errorf("expected raw_username 'alice@company.com', got '%s'", result.RawUsername)
+	}
+	if result.PolicyUsername != "alicecompanycom" {
+		t.Errorf("expected policy_username 'alicecompanycom', got '%s'", result.PolicyUsername)
+	}
+}
+
+func TestWhoamiCommand_GovCloudARN(t *testing.T) {
+	stdout, stderr, cleanup := createWhoamiTestFiles(t)
+	defer cleanup()
+
+	mockSTS := &mockSTSClient{
+		GetCallerIdentityFunc: func(ctx context.Context, params *sts.GetCallerIdentityInput, optFns ...func(*sts.Options)) (*sts.GetCallerIdentityOutput, error) {
+			return &sts.GetCallerIdentityOutput{
+				Arn:     aws.String("arn:aws-us-gov:iam::123456789012:user/alice"),
+				Account: aws.String("123456789012"),
+				UserId:  aws.String("AIDAEXAMPLE"),
+			}, nil
+		},
+	}
+
+	input := WhoamiCommandInput{
+		STSClient: mockSTS,
+		Stdout:    stdout,
+		Stderr:    stderr,
+	}
+
+	err := WhoamiCommand(context.Background(), input)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	output := readWhoamiFile(t, stdout)
+
+	// Verify GovCloud ARN is parsed correctly
+	if !strings.Contains(output, "arn:aws-us-gov:iam::123456789012:user/alice") {
+		t.Error("expected output to contain GovCloud ARN")
+	}
+	if !strings.Contains(output, "user") {
+		t.Error("expected identity type 'user' to be parsed from GovCloud ARN")
+	}
+	if !strings.Contains(output, "alice") {
+		t.Error("expected username 'alice' to be extracted from GovCloud ARN")
+	}
+}
+
+func TestWhoamiCommand_ChinaPartitionARN(t *testing.T) {
+	stdout, stderr, cleanup := createWhoamiTestFiles(t)
+	defer cleanup()
+
+	mockSTS := &mockSTSClient{
+		GetCallerIdentityFunc: func(ctx context.Context, params *sts.GetCallerIdentityInput, optFns ...func(*sts.Options)) (*sts.GetCallerIdentityOutput, error) {
+			return &sts.GetCallerIdentityOutput{
+				Arn:     aws.String("arn:aws-cn:iam::123456789012:user/alice"),
+				Account: aws.String("123456789012"),
+				UserId:  aws.String("AIDAEXAMPLE"),
+			}, nil
+		},
+	}
+
+	input := WhoamiCommandInput{
+		STSClient: mockSTS,
+		Stdout:    stdout,
+		Stderr:    stderr,
+	}
+
+	err := WhoamiCommand(context.Background(), input)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	output := readWhoamiFile(t, stdout)
+
+	// Verify China partition ARN is parsed correctly
+	if !strings.Contains(output, "arn:aws-cn:iam::123456789012:user/alice") {
+		t.Error("expected output to contain China partition ARN")
+	}
+	if !strings.Contains(output, "user") {
+		t.Error("expected identity type 'user' to be parsed from China ARN")
+	}
+	if !strings.Contains(output, "alice") {
+		t.Error("expected username 'alice' to be extracted from China ARN")
+	}
+}
