@@ -786,8 +786,8 @@ func TestSessionTableSchema(t *testing.T) {
 		t.Errorf("Encryption.Type = %q, want %q", schema.Encryption.Type, EncryptionKMS)
 	}
 
-	// Test GSI count - session table has 4 GSIs (1 more than approval/breakglass)
-	expectedGSICount := 4
+	// Test GSI count - session table has 5 GSIs (includes gsi-device-id added in Phase 162-01)
+	expectedGSICount := 5
 	if len(schema.GlobalSecondaryIndexes) != expectedGSICount {
 		t.Errorf("GSI count = %d, want %d", len(schema.GlobalSecondaryIndexes), expectedGSICount)
 	}
@@ -801,6 +801,7 @@ func TestSessionTableSchema(t *testing.T) {
 		"gsi-status":          {partitionKey: "status", sortKey: "created_at"},
 		"gsi-profile":         {partitionKey: "profile", sortKey: "created_at"},
 		"gsi-server-instance": {partitionKey: "server_instance_id", sortKey: "status"},
+		"gsi-device-id":       {partitionKey: "device_id", sortKey: "created_at"},
 	}
 
 	for _, gsi := range schema.GlobalSecondaryIndexes {
@@ -844,8 +845,8 @@ func TestSessionTableSchemaGSINames(t *testing.T) {
 	schema := SessionTableSchema("test-table")
 	gsiNames := schema.GSINames()
 
-	// These constants match session/dynamodb.go: GSIUser, GSIStatus, GSIProfile, GSIServerInstance
-	expectedNames := []string{"gsi-user", "gsi-status", "gsi-profile", "gsi-server-instance"}
+	// These constants match session/dynamodb.go: GSIUser, GSIStatus, GSIProfile, GSIServerInstance, GSIDeviceID
+	expectedNames := []string{"gsi-user", "gsi-status", "gsi-profile", "gsi-server-instance", "gsi-device-id"}
 
 	if len(gsiNames) != len(expectedNames) {
 		t.Errorf("GSINames() returned %d names, want %d", len(gsiNames), len(expectedNames))
