@@ -312,3 +312,183 @@ func TestResolveTVMSigningRegion(t *testing.T) {
 		})
 	}
 }
+
+func TestSentinelExecCommand_TVMCredentialFetch_Success(t *testing.T) {
+	// Create mock TVM server that returns valid credentials
+	tvmServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Verify request has profile parameter
+		profile := r.URL.Query().Get("profile")
+		if profile == "" {
+			t.Error("expected profile parameter in TVM request")
+		}
+
+		// Return valid AWS credentials
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte(`{
+			"AccessKeyId": "AKIAIOSFODNN7EXAMPLE",
+			"SecretAccessKey": "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+			"Token": "IQoJb3JpZ2luX2VjEHoaCXVzLWVhc3QtMSJHMEUCIQDEXAMPLE",
+			"Expiration": "2025-01-01T12:00:00Z"
+		}`))
+	}))
+	defer tvmServer.Close()
+
+	// Clear AWS_SENTINEL to avoid nested subshell error
+	t.Setenv("AWS_SENTINEL", "")
+
+	input := SentinelExecCommandInput{
+		ProfileName:  "test-profile",
+		RemoteServer: tvmServer.URL,
+		Command:      "echo",
+		Args:         []string{"test"},
+	}
+
+	// Note: The actual subprocess execution may fail in test environment
+	// but we're validating that TVM credential fetch works correctly
+	// The error we get (if any) should NOT be about TVM fetch failure
+	_, err := SentinelExecCommand(context.Background(), input, nil)
+
+	// If there's an error, it should NOT be about TVM credential fetch
+	// (it might be about subprocess execution, which is expected in test env)
+	if err != nil && strings.Contains(err.Error(), "failed to fetch credentials from TVM") {
+		t.Errorf("TVM credential fetch failed: %v", err)
+	}
+}
+
+func TestSentinelExecCommand_TVMFetchError_403(t *testing.T) {
+	// Create mock TVM server that returns 403 Forbidden
+	tvmServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		w.Write([]byte(`{"Code":"AccessDenied","Message":"User is not authorized to access this resource"}`))
+	}))
+	defer tvmServer.Close()
+
+	t.Setenv("AWS_SENTINEL", "")
+
+	input := SentinelExecCommandInput{
+		ProfileName:  "test-profile",
+		RemoteServer: tvmServer.URL,
+		Command:      "echo",
+		Args:         []string{"test"},
+	}
+
+	_, err := SentinelExecCommand(context.Background(), input, nil)
+	if err == nil {
+		t.Fatal("expected error for TVM 403, got nil")
+	}
+
+	errMsg := err.Error()
+
+	// Verify error message includes helpful information
+	if !strings.Contains(errMsg, "failed to fetch credentials from TVM") {
+		t.Errorf("error should mention TVM credential fetch failure: %v", errMsg)
+	}
+
+	// Should include status code information
+	if !strings.Contains(errMsg, "403") && !strings.Contains(errMsg, "AccessDenied") {
+		t.Errorf("error should include HTTP status or error code: %v", errMsg)
+	}
+}
+
+func TestSentinelExecCommand_TVMFetchError_500(t *testing.T) {
+	// Create mock TVM server that returns 500 Internal Server Error
+	tvmServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		w.Write([]byte(`{"Code":"InternalError","Message":"An internal error occurred"}`))
+	}))
+	defer tvmServer.Close()
+
+	t.Setenv("AWS_SENTINEL", "")
+
+	input := SentinelExecCommandInput{
+		ProfileName:  "test-profile",
+		RemoteServer: tvmServer.URL,
+		Command:      "echo",
+		Args:         []string{"test"},
+	}
+
+	_, err := SentinelExecCommand(context.Background(), input, nil)
+	if err == nil {
+		t.Fatal("expected error for TVM 500, got nil")
+	}
+
+	errMsg := err.Error()
+
+	// Verify error message includes helpful information
+	if !strings.Contains(errMsg, "failed to fetch credentials from TVM") {
+		t.Errorf("error should mention TVM credential fetch failure: %v", errMsg)
+	}
+
+	// Should include status code information
+	if !strings.Contains(errMsg, "500") && !strings.Contains(errMsg, "InternalError") {
+		t.Errorf("error should include HTTP status or error code: %v", errMsg)
+	}
+}
+
+func TestSentinelExecCommand_InvalidTVMURL(t *testing.T) {
+	t.Setenv("AWS_SENTINEL", "")
+
+	input := SentinelExecCommandInput{
+		ProfileName:  "test-profile",
+		RemoteServer: "not-a-url://invalid:::malformed",
+		Command:      "echo",
+		Args:         []string{"test"},
+	}
+
+	_, err := SentinelExecCommand(context.Background(), input, nil)
+	if err == nil {
+		t.Fatal("expected error for invalid TVM URL, got nil")
+	}
+
+	// Should get an error related to URL or credential fetch
+	errMsg := err.Error()
+	if !strings.Contains(errMsg, "failed to fetch credentials") && !strings.Contains(errMsg, "failed to create request") {
+		t.Errorf("expected URL-related error, got: %v", errMsg)
+	}
+}
+
+func TestBuildTVMURL_EdgeCases(t *testing.T) {
+	tests := []struct {
+		name    string
+		baseURL string
+		profile string
+		want    string
+	}{
+		{
+			name:    "URL with existing query parameters",
+			baseURL: "https://api.example.com?foo=bar&baz=qux",
+			profile: "prod",
+			want:    "https://api.example.com?baz=qux&foo=bar&profile=prod",
+		},
+		{
+			name:    "URL with trailing slash",
+			baseURL: "https://api.example.com/",
+			profile: "dev",
+			want:    "https://api.example.com/?profile=dev",
+		},
+		{
+			name:    "URL with path component",
+			baseURL: "https://api.example.com/path/to/endpoint",
+			profile: "staging",
+			want:    "https://api.example.com/path/to/endpoint?profile=staging",
+		},
+		{
+			name:    "empty profile name",
+			baseURL: "https://api.example.com",
+			profile: "",
+			want:    "https://api.example.com?profile=",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := buildTVMURL(tt.baseURL, tt.profile)
+			if got != tt.want {
+				t.Errorf("buildTVMURL() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
