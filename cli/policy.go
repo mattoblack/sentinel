@@ -258,6 +258,11 @@ func PolicyPullCommand(ctx context.Context, input PolicyPullCommandInput) (int, 
 		stderr = os.Stderr
 	}
 
+	// Apply default PolicyRoot if not set (kingpin Default() only applies during CLI parsing)
+	if input.PolicyRoot == "" {
+		input.PolicyRoot = bootstrap.DefaultPolicyRoot
+	}
+
 	// Determine SSM parameter path
 	parameterPath := input.PolicyParameter
 	if parameterPath == "" {
@@ -363,6 +368,11 @@ func PolicyPushCommand(ctx context.Context, input PolicyPushCommandInput) (int, 
 		fmt.Fprintf(stderr, "Error: %v\n", err)
 		fmt.Fprintf(stderr, "\nSuggestion: fix the policy YAML and try again\n")
 		return 1, nil
+	}
+
+	// Apply default PolicyRoot if not set (kingpin Default() only applies during CLI parsing)
+	if input.PolicyRoot == "" {
+		input.PolicyRoot = bootstrap.DefaultPolicyRoot
 	}
 
 	// Determine SSM parameter path
@@ -554,6 +564,11 @@ func PolicyDiffCommand(ctx context.Context, input PolicyDiffCommandInput) (int, 
 		return 1, nil
 	}
 
+	// Apply default PolicyRoot if not set (kingpin Default() only applies during CLI parsing)
+	if input.PolicyRoot == "" {
+		input.PolicyRoot = bootstrap.DefaultPolicyRoot
+	}
+
 	// Determine SSM parameter path
 	parameterPath := input.PolicyParameter
 	if parameterPath == "" {
@@ -664,14 +679,19 @@ func generateUnifiedDiff(old, new, oldLabel, newLabel string) string {
 		return ""
 	}
 
+	// Generate hunks first to check if there are actual changes
+	hunks := groupEditsIntoHunks(edits, oldLines, newLines)
+	if len(hunks) == 0 {
+		return ""
+	}
+
 	var result strings.Builder
 
 	// Header
 	result.WriteString(fmt.Sprintf("--- a/%s\n", oldLabel))
 	result.WriteString(fmt.Sprintf("+++ b/%s\n", newLabel))
 
-	// Generate hunks
-	hunks := groupEditsIntoHunks(edits, oldLines, newLines)
+	// Append hunks
 	for _, hunk := range hunks {
 		result.WriteString(hunk)
 	}
