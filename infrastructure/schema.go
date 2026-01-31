@@ -338,7 +338,7 @@ func BreakGlassTableSchema(tableName string) TableSchema {
 // SessionTableSchema returns the schema for the sentinel-sessions table.
 // This matches the schema expected by session/dynamodb.go:
 //   - Partition key: id (S)
-//   - GSIs: gsi-user, gsi-status, gsi-profile (each with created_at sort key)
+//   - GSIs: gsi-user, gsi-status, gsi-profile, gsi-device-id (each with created_at sort key)
 //   - GSI: gsi-server-instance (server_instance_id PK, status SK - different sort key!)
 //   - TTL attribute: ttl
 //   - Billing: PAY_PER_REQUEST
@@ -372,6 +372,12 @@ func SessionTableSchema(tableName string) TableSchema {
 				IndexName:    "gsi-server-instance",
 				PartitionKey: KeyAttribute{Name: "server_instance_id", Type: KeyTypeString},
 				SortKey:      &KeyAttribute{Name: "status", Type: KeyTypeString},
+				Projection:   ProjectionAll,
+			},
+			{
+				IndexName:    "gsi-device-id",
+				PartitionKey: KeyAttribute{Name: "device_id", Type: KeyTypeString},
+				SortKey:      createdAtSortKey,
 				Projection:   ProjectionAll,
 			},
 		},
