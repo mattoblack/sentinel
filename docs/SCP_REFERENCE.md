@@ -272,8 +272,8 @@ sentinel scp template \
 
 4. **Verify TVM Still Works:**
    ```bash
-   # Request credentials through Sentinel
-   sentinel credentials --profile test-profile
+   # Request credentials through Sentinel TVM
+   sentinel exec --remote-server "$SENTINEL_TVM_URL" --profile test-profile -- aws sts get-caller-identity
    # Should succeed
    ```
 

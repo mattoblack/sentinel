@@ -17,7 +17,22 @@ go install github.com/byteness/aws-vault/v7/cmd/sentinel@latest
 
 ## Quick Setup
 
-### Step 1: Generate configs
+### Step 1: Deploy Lambda TVM
+
+Deploy the Token Vending Machine (required for v1.22+):
+
+```bash
+cd terraform/sentinel-tvm
+terraform init
+terraform apply -var="region=us-east-1"
+
+# Capture the TVM URL
+export SENTINEL_TVM_URL=$(terraform output -raw api_gateway_url)
+```
+
+See [Lambda TVM Deployment](LAMBDA_TVM_DEPLOYMENT.md) for detailed setup.
+
+### Step 2: Generate configs
 
 ```bash
 sentinel config generate --template basic --profile dev
@@ -25,7 +40,7 @@ sentinel config generate --template basic --profile dev
 
 This outputs starter policy YAML. Save it locally or pipe to a file.
 
-### Step 2: Bootstrap SSM parameters
+### Step 3: Bootstrap SSM parameters
 
 ```bash
 sentinel init bootstrap --profile dev
@@ -33,13 +48,13 @@ sentinel init bootstrap --profile dev
 
 This creates `/sentinel/policies/dev` in SSM Parameter Store.
 
-### Step 3: Test it works
+### Step 4: Test it works
 
 ```bash
-sentinel exec --profile dev --policy-parameter /sentinel/policies/dev
+sentinel exec --remote-server "$SENTINEL_TVM_URL" --profile dev -- aws sts get-caller-identity
 ```
 
-If successful, you get a shell with AWS credentials.
+If successful, you'll see your AWS identity in the output.
 
 ## Alternative: Interactive Setup
 
@@ -50,15 +65,6 @@ sentinel init wizard
 ```
 
 The wizard discovers your AWS profiles, helps you select features, and generates IAM policies.
-
-## Configure credential_process
-
-Add to `~/.aws/config` for seamless SDK integration:
-
-```ini
-[profile dev]
-credential_process = sentinel credentials --profile dev --policy-parameter /sentinel/policies/dev
-```
 
 ## Optional: Set Up DynamoDB Tables
 
@@ -128,50 +134,28 @@ Check your IAM permissions are sufficient:
 sentinel permissions check --auto-detect
 ```
 
-## Daily Usage: Shell Functions
+## Daily Usage
 
-Typing full `sentinel exec --profile ... --policy-parameter ...` commands is tedious for daily use. Sentinel can generate shell wrapper functions for all your configured profiles.
-
-### One-Time Setup
-
-Add to your shell profile:
+For daily use, set the TVM URL once in your environment:
 
 ```bash
 # Add to ~/.bashrc or ~/.zshrc:
-eval "$(sentinel shell init)"
+export SENTINEL_TVM_URL="https://YOUR-API-ID.execute-api.us-east-1.amazonaws.com"
 ```
 
-Then restart your shell or run `source ~/.bashrc` (or `~/.zshrc`).
-
-### Usage
+Then use sentinel exec for commands:
 
 ```bash
-# Instead of:
-sentinel exec --profile production --policy-parameter /sentinel/policies/production -- aws s3 ls
+# Execute a single command
+sentinel exec --remote-server "$SENTINEL_TVM_URL" --profile dev -- aws s3 ls
 
-# Just use:
-sentinel-production aws s3 ls
+# Or start an interactive shell
+sentinel exec --remote-server "$SENTINEL_TVM_URL" --profile dev -- bash
 ```
 
-Shell functions are automatically created for each profile found under your policy root.
+**Note:** Shell function generation for TVM mode is planned for a future release.
 
-### Server Mode (Optional)
-
-For real-time revocation capability on long-running processes, generate server mode variants:
-
-```bash
-# Add to ~/.bashrc or ~/.zshrc:
-eval "$(sentinel shell init --include-server)"
-
-# Then use:
-sentinel-production-server terraform plan
-```
-
-Server mode re-evaluates policy on every credential request, enabling instant revocation.
-
-See [CLI Reference](guide/commands.md#shell-init) for full details.
-
-## v1.21 Features
+## Advanced Features
 
 ### Policy Signing (Optional)
 
@@ -191,18 +175,9 @@ See [Policy Signing Guide](POLICY_SIGNING.md) for KMS key setup and integration.
 
 ### Device Posture (Optional)
 
-Require device security state verification before issuing credentials:
+The Lambda TVM can verify device security state before issuing credentials. Configure MDM integration (Jamf Pro or Microsoft Intune) in the TVM deployment.
 
-```bash
-# Check device posture
-sentinel device check
-
-# Use with exec (automatically checked when policy requires device posture)
-sentinel exec --profile prod --policy-parameter /sentinel/policies/prod \
-  -- aws sts get-caller-identity
-```
-
-Supports Jamf Pro and Microsoft Intune MDM providers.
+Device posture is automatically checked when the TVM is configured with an MDM provider and policies include device conditions.
 
 See [Device Posture Guide](DEVICE_POSTURE.md) for MDM integration.
 

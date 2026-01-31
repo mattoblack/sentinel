@@ -204,10 +204,10 @@ sentinel approve a1b2c3d4e5f67890 \
 Once approved, the user can obtain credentials:
 
 ```bash
-sentinel exec --profile prod --policy-parameter /sentinel/policies/prod
+sentinel exec --remote-server "$SENTINEL_TVM_URL" --profile prod -- aws s3 ls
 ```
 
-Sentinel checks for an approved request and issues credentials if found.
+TVM checks for an approved request and issues credentials if found.
 
 ## Denying Requests
 
@@ -373,13 +373,19 @@ notifications:
       - request_approved
 ```
 
-## Integration with credential_process
+## Integration with TVM
 
-When using `credential_process`, Sentinel automatically checks for approved requests:
+When using Lambda TVM, Sentinel automatically checks for approved requests during server-side policy evaluation:
 
-```ini
-[profile prod]
-credential_process = sentinel credentials --profile prod --policy-parameter /sentinel/policies/prod
+```bash
+# Request approval
+sentinel request \
+  --profile prod \
+  --justification "Deploy hotfix for #1234" \
+  --request-table sentinel-approvals
+
+# Once approved, use TVM
+sentinel exec --remote-server "$SENTINEL_TVM_URL" --profile prod -- terraform apply
 ```
 
 If:
@@ -387,7 +393,7 @@ If:
 2. An approved request exists for the user+profile
 3. The approved request hasn't expired
 
-Then credentials are issued based on the approved request.
+Then credentials are issued by the TVM based on the approved request.
 
 ## Audit Trail
 

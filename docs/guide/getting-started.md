@@ -121,7 +121,22 @@ sentinel --help
 
 ## Quick Start
 
-### Step 1: Bootstrap SSM Parameters
+### Step 1: Deploy Lambda TVM
+
+**Sentinel v1.22+ requires Lambda TVM for credential vending.** Deploy the Token Vending Machine:
+
+```bash
+cd terraform/sentinel-tvm
+terraform init
+terraform apply -var="region=us-east-1"
+
+# Capture the TVM URL
+export SENTINEL_TVM_URL=$(terraform output -raw api_gateway_url)
+```
+
+See [Lambda TVM Deployment](../LAMBDA_TVM_DEPLOYMENT.md) for detailed setup and IAM configuration.
+
+### Step 2: Bootstrap SSM Parameters
 
 Create policy parameters in AWS Systems Manager Parameter Store:
 
@@ -138,7 +153,7 @@ sentinel init status
 
 This creates an SSM parameter at `/sentinel/policies/dev` with a default-deny policy.
 
-### Step 2: Customize Your Policy
+### Step 3: Customize Your Policy
 
 The initial policy denies all access. Edit it to match your requirements.
 
@@ -182,96 +197,76 @@ rules:
     reason: No matching rule
 ```
 
-### Step 3: Configure credential_process
-
-Update `~/.aws/config` to use Sentinel:
-
-```ini
-[profile dev]
-credential_process = sentinel credentials --profile dev --policy-parameter /sentinel/policies/dev
-```
-
 ### Step 4: Test Credentials
 
 ```bash
 # Test credential issuance
-aws sts get-caller-identity --profile dev
+sentinel exec --remote-server "$SENTINEL_TVM_URL" --profile dev -- aws sts get-caller-identity
 
-# Or use sentinel exec for interactive shell
-sentinel exec --profile dev --policy-parameter /sentinel/policies/dev
+# Or start an interactive shell
+sentinel exec --remote-server "$SENTINEL_TVM_URL" --profile dev -- bash
 ```
 
 ## Using sentinel exec
 
-The `exec` command runs a command (or shell) with policy-gated credentials:
+The `exec` command runs a command (or shell) with TVM-vended credentials:
 
 ```bash
 # Start a shell with credentials
-sentinel exec --profile dev --policy-parameter /sentinel/policies/dev
+sentinel exec --remote-server "$SENTINEL_TVM_URL" --profile dev -- bash
 
 # Run a specific command
-sentinel exec --profile dev --policy-parameter /sentinel/policies/dev -- aws s3 ls
+sentinel exec --remote-server "$SENTINEL_TVM_URL" --profile dev -- aws s3 ls
 ```
 
+**How it works:**
+
+1. Client signs the request with your AWS credentials (SigV4)
+2. API Gateway validates IAM authentication
+3. Lambda TVM loads policy from SSM (`/sentinel/policies/dev`)
+4. Lambda evaluates policy against your identity
+5. If allowed, Lambda calls AssumeRole with SourceIdentity stamping
+6. Lambda returns temporary credentials
+7. Your command runs with those credentials
+
 **Environment Variables Set:**
-- `AWS_ACCESS_KEY_ID`
-- `AWS_SECRET_ACCESS_KEY`
-- `AWS_SESSION_TOKEN`
-- `AWS_CREDENTIAL_EXPIRATION`
+- `AWS_CONTAINER_CREDENTIALS_FULL_URI` - TVM endpoint URL
 - `AWS_SENTINEL` - Set to profile name (prevents nested sessions)
 
 **Common Flags:**
 
 | Flag | Description |
 |------|-------------|
-| `--profile` | AWS profile name (required) |
-| `--policy-parameter` | SSM parameter path (required) |
-| `--duration` / `-d` | Session duration (default: 1h) |
-| `--no-session` / `-n` | Skip GetSessionToken |
-| `--region` | AWS region for SSM |
-| `--log-file` | Write decision logs to file |
-| `--log-stderr` | Write decision logs to stderr |
-| `--server` / `-s` | Enable server mode for per-request policy evaluation |
-| `--auto-login` | Automatically trigger SSO login when needed |
+| `--profile` | Profile name to request from TVM (required) |
+| `--remote-server` | TVM Lambda URL (required) |
+| `--region` | AWS region (passed to subprocess environment) |
 
-**Server Mode:**
+**Credential Refresh:**
 
-For sensitive profiles requiring real-time revocation capability:
+The AWS SDK automatically refreshes credentials from the TVM as they approach expiration. Policy is re-evaluated on each refresh, enabling real-time access control.
+
+## SDK Integration (Alternative to sentinel exec)
+
+For applications that need to fetch credentials directly without using `sentinel exec`:
 
 ```bash
-sentinel exec --server --profile prod --policy-parameter /sentinel/policies/prod -- terraform plan
+# Set the TVM as the credential source
+export AWS_CONTAINER_CREDENTIALS_FULL_URI="$SENTINEL_TVM_URL?profile=dev"
+
+# Now any AWS SDK call automatically uses the TVM
+aws s3 ls
+python my_app.py  # boto3 fetches from TVM
+terraform apply   # AWS provider fetches from TVM
 ```
 
-Server mode evaluates policy on every credential request, enabling instant access revocation when policies change. See [CLI Reference](commands.md#server-mode) for details.
+The AWS SDK automatically:
+1. Detects `AWS_CONTAINER_CREDENTIALS_FULL_URI`
+2. Makes HTTP GET requests to the TVM
+3. Signs requests with your base AWS credentials
+4. Receives temporary role credentials
+5. Auto-refreshes as credentials expire
 
-## Using credential_process
-
-For seamless integration with AWS SDK and CLI, configure `credential_process`:
-
-```ini
-[profile production]
-credential_process = sentinel credentials --profile production --policy-parameter /sentinel/policies/default
-```
-
-**How it works:**
-
-1. AWS SDK/CLI calls the `credential_process` command
-2. Sentinel loads policy from SSM
-3. Sentinel evaluates policy against current user and profile
-4. If allowed, Sentinel assumes the role and returns JSON credentials
-5. AWS SDK/CLI uses the returned credentials
-
-**Output format:**
-
-```json
-{
-  "Version": 1,
-  "AccessKeyId": "ASIA...",
-  "SecretAccessKey": "...",
-  "SessionToken": "...",
-  "Expiration": "2026-01-17T11:30:00Z"
-}
-```
+**Note:** `credential_process` integration is planned for a future release.
 
 ## Verifying It Works
 
@@ -328,11 +323,14 @@ If successful, you'll see your assumed role identity.
 
 ### Check Decision Logs
 
-Enable logging to see policy evaluation:
+Decision logs are written to CloudWatch Logs by the Lambda TVM:
 
 ```bash
-sentinel exec --profile dev --policy-parameter /sentinel/policies/dev --log-stderr
+# View recent TVM logs
+aws logs tail /aws/lambda/sentinel-tvm --follow
 ```
+
+Logs include policy decisions, credential issuance, and device posture verification.
 
 ## Multi-Profile Setup
 
@@ -342,17 +340,30 @@ Bootstrap multiple profiles at once:
 sentinel init bootstrap --profile dev --profile staging --profile prod
 ```
 
-Configure each in `~/.aws/config`:
+Access each profile through the TVM:
 
-```ini
-[profile dev]
-credential_process = sentinel credentials --profile dev --policy-parameter /sentinel/policies/dev
+```bash
+# Development
+sentinel exec --remote-server "$SENTINEL_TVM_URL" --profile dev -- aws s3 ls
 
-[profile staging]
-credential_process = sentinel credentials --profile staging --policy-parameter /sentinel/policies/staging
+# Staging
+sentinel exec --remote-server "$SENTINEL_TVM_URL" --profile staging -- aws s3 ls
 
-[profile prod]
-credential_process = sentinel credentials --profile prod --policy-parameter /sentinel/policies/prod
+# Production
+sentinel exec --remote-server "$SENTINEL_TVM_URL" --profile prod -- aws s3 ls
+```
+
+**Tip:** Add shell aliases to simplify daily use:
+
+```bash
+# Add to ~/.bashrc or ~/.zshrc
+alias sentinel-dev='sentinel exec --remote-server "$SENTINEL_TVM_URL" --profile dev --'
+alias sentinel-staging='sentinel exec --remote-server "$SENTINEL_TVM_URL" --profile staging --'
+alias sentinel-prod='sentinel exec --remote-server "$SENTINEL_TVM_URL" --profile prod --'
+
+# Then use:
+sentinel-dev aws s3 ls
+sentinel-prod terraform plan
 ```
 
 ## Enabling Approval Workflows

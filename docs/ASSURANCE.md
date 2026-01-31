@@ -244,15 +244,17 @@ sentinel audit verify \
 
 ### Drift Detection at Credential Time
 
-Enable drift warnings for proactive detection:
+> **Note:** In v1.22+, drift detection is performed by Lambda TVM during server-side policy evaluation.
 
-```ini
-# ~/.aws/config
-[profile production]
-credential_process = sentinel credentials --profile production --policy-parameter /sentinel/policies/default --require-sentinel
+Lambda TVM automatically checks role trust policies when vending credentials:
+
+```bash
+sentinel exec --remote-server "$SENTINEL_TVM_URL" --profile production -- aws s3 ls
 ```
 
-**Warning output (stderr):**
+**Warning behavior:**
+
+TVM logs drift warnings to CloudWatch Logs when roles have partial Sentinel enforcement:
 
 ```
 Warning: Role arn:aws:iam::123456789012:role/MyRole has partial Sentinel enforcement (Some statements allow access without Sentinel SourceIdentity)

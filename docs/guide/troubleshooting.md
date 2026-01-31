@@ -7,7 +7,7 @@ Common issues, debugging techniques, and frequently asked questions.
 Enable verbose output for any command:
 
 ```bash
-sentinel --debug exec --profile dev --policy-parameter /sentinel/policies/dev
+sentinel --debug exec --remote-server "$SENTINEL_TVM_URL" --profile dev -- aws s3 ls
 ```
 
 Debug output includes:
@@ -34,7 +34,7 @@ Debug output includes:
 
 2. **Use aws-vault for initial credentials:**
    ```bash
-   aws-vault exec admin -- sentinel exec --profile dev --policy-parameter /sentinel/policies/dev
+   aws-vault exec admin -- sentinel exec --remote-server "$SENTINEL_TVM_URL" --profile dev -- aws s3 ls
    ```
 
 3. **Configure credentials file:**
@@ -181,7 +181,7 @@ Debug output includes:
 
 1. **Enable logging:**
    ```bash
-   sentinel exec --profile dev --policy-parameter /sentinel/policies/dev --log-stderr
+   sentinel exec --remote-server "$SENTINEL_TVM_URL" --profile dev -- aws s3 ls
    ```
 
 2. **Check log output:**
@@ -234,24 +234,54 @@ Debug output includes:
 
 ---
 
-### "InvalidClientTokenId" in Server Mode
+## TVM Issues
 
-**Symptom:** `sentinel exec --server` fails with "InvalidClientTokenId" even though the credential server is running.
+### "IAM_AUTH_REQUIRED" error
 
-**Cause:** The subprocess AWS CLI/SDK is reading `~/.aws/config` instead of using the container credentials URL.
+**Symptom:** Request to TVM fails with IAM_AUTH_REQUIRED
 
-**Verification:**
-```bash
-# Test if credentials are being served correctly
-sentinel exec --server --profile dev --policy-parameter /sentinel/policies/dev \
-  -- bash -c 'curl -s -H "Authorization: Bearer $AWS_CONTAINER_AUTHORIZATION_TOKEN" "$AWS_CONTAINER_CREDENTIALS_FULL_URI"'
-```
+**Cause:** Request not signed with valid AWS credentials
 
-If credentials appear but `aws sts get-caller-identity` fails, the config file is overriding container credentials.
+**Solution:**
+- Ensure you have valid AWS credentials configured
+- Check: `aws sts get-caller-identity`
+- TVM requires SigV4-signed requests
+- Verify your credentials have `execute-api:Invoke` permission
 
-**Solution:** This was fixed in v1.13.0. Sentinel now sets `AWS_CONFIG_FILE=/dev/null` and `AWS_SHARED_CREDENTIALS_FILE=/dev/null` in server mode to ensure the subprocess uses only container credentials.
+### "POLICY_DENY" error
 
-If you're on an older version, upgrade or set these environment variables manually.
+**Symptom:** TVM returns POLICY_DENY
+
+**Solution:**
+- Check your identity: `sentinel whoami`
+- Review policy in SSM: `aws ssm get-parameter --name /sentinel/policies/PROFILE`
+- Verify your username matches policy rules
+- Check CloudWatch Logs for detailed denial reason:
+  ```bash
+  aws logs tail /aws/lambda/sentinel-tvm --follow
+  ```
+
+### "MISSING_PROFILE" error
+
+**Symptom:** TVM returns MISSING_PROFILE
+
+**Solution:**
+- Verify `--profile` flag is set
+- Check profile exists in SSM Parameter Store:
+  ```bash
+  sentinel init status
+  ```
+- Ensure profile policy is configured at `/sentinel/policies/PROFILE`
+
+### TVM Connection Issues
+
+**Symptom:** Cannot connect to TVM endpoint
+
+**Solution:**
+- Verify TVM URL is correct: `echo $SENTINEL_TVM_URL`
+- Check API Gateway is deployed: `terraform output -raw api_gateway_url`
+- Test connectivity: `curl -I "$SENTINEL_TVM_URL"`
+- Verify your network allows HTTPS to execute-api endpoint
 
 ---
 
@@ -381,7 +411,7 @@ sentinel request --justification "Deploy hotfix for production issue INC-2026-01
 
 1. Add logging:
    ```bash
-   sentinel exec --profile dev --policy-parameter /sentinel/policies/dev --log-stderr 2>&1 | jq
+   sentinel exec --remote-server "$SENTINEL_TVM_URL" --profile dev -- aws s3 ls 2>&1 | jq
    ```
 
 2. Check log output for:

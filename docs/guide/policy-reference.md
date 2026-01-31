@@ -43,63 +43,60 @@ rules:
 | `allow` | Grant access - issue credentials |
 | `deny` | Reject access - no credentials issued |
 | `require_approval` | Request must be approved before access |
-| `require_server` | Grant access only via server mode (`sentinel exec --server`) |
-| `require_server_session` | Grant access only via server mode with session tracking (`sentinel exec --server --session-table`) |
+| `require_server` | **DEPRECATED in v1.22** - Use `allow` instead |
+| `require_server_session` | Grant access only when session tracking is enabled (Lambda TVM with DynamoDB) |
 
 ### require_server Effect
 
-The `require_server` effect enforces server mode for credential delivery. This is the recommended pattern for sensitive profiles requiring:
+**DEPRECATED in v1.22:** This effect required local CLI server mode (`sentinel exec --server`), which has been removed. Use `allow` effect instead - all credential vending in v1.22+ happens through Lambda TVM, which provides server-side evaluation by default.
 
-- **Instant revocation**: Server mode evaluates policy per-request, so policy changes take effect immediately
-- **Per-request audit**: Every credential fetch is logged with policy decision
-- **Short-lived credentials**: Server mode enforces shorter credential TTLs (default 15 minutes)
+**Historical behavior (v1.21 and earlier):**
 
-**Example:**
+The `require_server` effect enforced server mode for credential delivery, providing:
+- Instant revocation through per-request policy evaluation
+- Per-request audit logging
+- Short-lived credentials (default 15 minutes)
+
+**Migration:** Replace `require_server` with `allow` in your policies. Lambda TVM provides server-side evaluation by default:
+
+```yaml
+# Old (v1.21 and earlier)
+- name: prod-requires-server
+  effect: require_server
+  conditions:
+    profiles: [production]
+  reason: Production requires server mode
+
+# New (v1.22+)
+- name: prod-allow
+  effect: allow
+  conditions:
+    profiles: [production]
+  reason: Production access via TVM
+```
+
+All credential vending in v1.22+ uses Lambda TVM with server-side policy evaluation, providing the same security guarantees as the old server mode.
+
+### require_server_session
+
+Grant access only when session tracking is enabled. In v1.22+, this applies to Lambda TVM sessions tracked in DynamoDB.
+
+**Behavior:**
+- Lambda TVM with session tracking enabled: Allow
+- Lambda TVM without session tracking: Deny with "requires session tracking" message
+
+**Configuration:** Enable session tracking in Lambda TVM deployment with `SENTINEL_SESSION_TABLE` environment variable.
 
 ```yaml
 version: "1"
 rules:
-  # Production requires server mode for instant revocation capability
-  - name: prod-requires-server
-    effect: require_server
+  - name: prod-requires-tracked-sessions
+    effect: require_server_session
     conditions:
       profiles: [production]
-    reason: Production requires server mode for instant revocation
-
-  # Development allows any mode
-  - name: dev-allow
-    effect: allow
-    conditions:
-      profiles: [development]
+    session_table: sentinel-sessions  # Optional: specify table name
+    reason: Production requires session tracking for audit trail
 ```
-
-**Behavior:**
-
-| Request Mode | Effect |
-|--------------|--------|
-| `sentinel exec --server prod -- aws s3 ls` | Allow |
-| `sentinel exec prod -- aws s3 ls` | Deny with message: "policy requires server mode" |
-| `sentinel credentials --profile prod` | Deny with message: "policy requires server mode" |
-
-**Note:** `require_server` denials cannot be bypassed by approval workflows or break-glass. If you need emergency access that bypasses server mode, use a separate rule with `allow` effect that checks for break-glass context.
-
-### require_server_session
-
-The `require_server_session` effect allows access only when credentials are issued via server mode with session tracking enabled. This is the strictest enforcement mode, ensuring all credentials are both policy-evaluated per-request AND tracked for revocation.
-
-```yaml
-policies:
-  - name: prod-requires-tracked-sessions
-    match:
-      profile: prod-*
-    effect: require_server_session
-    session_table: sentinel-sessions  # Optional: specify table (otherwise uses --session-table flag)
-```
-
-**Behavior:**
-- If `--server` flag AND `--session-table` flag are provided: access allowed (credentials issued)
-- If `--server` flag without `--session-table`: denied with "Policy requires session tracking"
-- If neither `--server` nor `--session-table`: denied with "Policy requires server mode with session tracking"
 - `credential_process` mode always denied (doesn't support sessions)
 
 #### Session Table Configuration
@@ -134,36 +131,29 @@ Enforce that all production access is:
 ```yaml
 version: "1"
 rules:
-  # Production requires server mode with full session tracking
+  # Production requires session tracking for audit trail
   - name: prod-requires-tracked-sessions
     effect: require_server_session
     conditions:
       profiles: [production]
-    reason: Production requires tracked server sessions for compliance
+    reason: Production requires tracked sessions for compliance
     session_table: sentinel-sessions
 
-  # Staging requires server mode only (no session tracking)
-  - name: staging-requires-server
-    effect: require_server
+  # Staging allows access via TVM
+  - name: staging-allow
+    effect: allow
     conditions:
       profiles: [staging]
-    reason: Staging requires server mode for instant revocation
+    reason: Staging access via TVM
 
-  # Development allows any mode
+  # Development allows access via TVM
   - name: dev-allow
     effect: allow
     conditions:
       profiles: [development]
 ```
 
-**Comparison with require_server:**
-
-| Effect | Server Mode | Session Table | Use Case |
-|--------|-------------|---------------|----------|
-| `require_server` | Required | Optional | Instant revocation via policy changes |
-| `require_server_session` | Required | Required | Full tracking with revocation and audit trail |
-
-**Note:** Like `require_server`, `require_server_session` denials cannot be bypassed by approval workflows or break-glass.
+**Note:** `require_server_session` denials cannot be bypassed by approval workflows or break-glass.
 
 ### Complete Example
 
@@ -236,42 +226,16 @@ rules:
 
 ### mode
 
-The `mode` condition restricts when a rule applies based on how credentials are being requested. This enables different policies for server mode (per-request evaluation) versus CLI mode (one-time evaluation).
+> **DEPRECATED in v1.22:** The `mode` condition is no longer used. All credential vending in v1.22+ happens through Lambda TVM.
 
-**Valid modes:**
-- `server` - Credentials served via credential server (`sentinel exec --server`)
-- `cli` - Credentials served via exec command (`sentinel exec` without `--server`)
-- `credential_process` - Credentials served via credential_process (`sentinel credentials`)
+**Historical behavior (v1.21 and earlier):**
 
-**Omit for wildcard:** If `mode` is not specified, the rule matches any mode (equivalent to specifying all three modes).
+The `mode` condition restricted when a rule applied based on credential request method:
+- `server` - Credentials via `sentinel exec --server`
+- `cli` - Credentials via `sentinel exec` (without --server)
+- `credential_process` - Credentials via `sentinel credentials`
 
-**Examples:**
-
-```yaml
-# Only allow server mode (for real-time revocation control)
-rules:
-  - name: prod-server-only
-    effect: allow
-    conditions:
-      profiles: [production]
-      mode: [server]
-
-# Allow both CLI and credential_process (one-time evaluation modes)
-rules:
-  - name: dev-one-time
-    effect: allow
-    conditions:
-      profiles: [development]
-      mode: [cli, credential_process]
-
-# Allow any mode (omit mode condition)
-rules:
-  - name: staging-any-mode
-    effect: allow
-    conditions:
-      profiles: [staging]
-      # No mode condition = matches any mode
-```
+**Migration:** Remove `mode` conditions from your policies. In v1.22+, all requests use Lambda TVM with server-side policy evaluation.
 
 **Security considerations:**
 

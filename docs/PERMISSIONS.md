@@ -22,6 +22,39 @@ Sentinel has 10 features across 8 subsystems. Each feature requires specific IAM
 | `bootstrap_plan` | ssm:GetParameter, ssm:GetParametersByPath | arn:aws:ssm:*:*:parameter/sentinel/* |
 | `bootstrap_apply` | ssm:PutParameter, DeleteParameter, AddTagsToResource, RemoveTagsFromResource | arn:aws:ssm:*:*:parameter/sentinel/* |
 
+## TVM Client Permissions (v1.22+)
+
+**For users accessing credentials via Lambda TVM:**
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "SentinelTVMAccess",
+      "Effect": "Allow",
+      "Action": "execute-api:Invoke",
+      "Resource": "arn:aws:execute-api:REGION:ACCOUNT:API_ID/*"
+    },
+    {
+      "Sid": "SentinelIdentity",
+      "Effect": "Allow",
+      "Action": "sts:GetCallerIdentity",
+      "Resource": "*"
+    }
+  ]
+}
+```
+
+Replace:
+- `REGION` with your TVM region (e.g., `us-east-1`)
+- `ACCOUNT` with your AWS account ID
+- `API_ID` with your API Gateway ID
+
+**Required for:** `sentinel exec --remote-server`
+
+This is the minimal permission set for v1.22+ users. The TVM Lambda handles policy loading and credential issuance server-side.
+
 ## Minimal Setup
 
 For basic credential issuance without approval workflows or break-glass:
@@ -324,7 +357,7 @@ sentinel permissions check --auto-detect || {
 
 **Purpose:** Issue AWS credentials via STS AssumeRole with SourceIdentity.
 
-**Required for:** `sentinel credentials`, `sentinel exec`.
+**Required for:** Lambda TVM execution role (server-side in v1.22+). Not required for clients using `sentinel exec --remote-server`.
 
 | Action | Resource | Purpose |
 |--------|----------|---------|
@@ -420,9 +453,9 @@ Note: CloudTrail LookupEvents does not support resource-level permissions.
 
 ### session_tracking (Server Mode)
 
-**Purpose:** Track and manage server mode sessions for real-time revocation.
+**Purpose:** Track and manage TVM sessions for audit and revocation (v1.22+).
 
-**Required for:** `sentinel exec --server --session-table`, `sentinel server-sessions`, `sentinel server-session`, `sentinel server-revoke`.
+**Required for:** Lambda TVM with session tracking enabled, `sentinel server-sessions`, `sentinel server-session`, `sentinel server-revoke`.
 
 | Action | Resource | Purpose |
 |--------|----------|---------|

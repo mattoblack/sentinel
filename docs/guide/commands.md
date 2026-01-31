@@ -15,174 +15,81 @@ These flags apply to all commands:
 
 ## Credential Operations
 
-### credentials
-
-Retrieve AWS credentials after policy evaluation. Outputs JSON for use with `credential_process`.
-
-**Usage:**
-```bash
-sentinel credentials --profile PROFILE --policy-parameter PATH [flags]
-```
-
-**Flags:**
-
-| Flag | Description | Required |
-|------|-------------|----------|
-| `--profile` | Name of the AWS profile | Yes |
-| `--policy-parameter` | SSM parameter path (e.g., `/sentinel/policies/default`) | Yes |
-| `--region` | AWS region for SSM | No |
-| `--duration` / `-d` | Session duration | No (default: 1h) |
-| `--no-session` / `-n` | Skip GetSessionToken | No |
-| `--log-file` | Path to write decision logs | No |
-| `--log-stderr` | Write decision logs to stderr | No |
-| `--require-sentinel` | Warn if role lacks trust policy enforcement | No |
-| `--auto-login` | Automatically trigger SSO login when credentials are expired or missing | No |
-| `--stdout` | Print SSO URL instead of opening browser (used with --auto-login) | No |
-| `--aws-profile` | AWS profile for SSO credentials (optional, uses default chain if not specified) | No |
-
-**Examples:**
-
-```bash
-# Basic usage
-sentinel credentials --profile dev --policy-parameter /sentinel/policies/dev
-
-# With logging
-sentinel credentials --profile prod --policy-parameter /sentinel/policies/prod --log-file /var/log/sentinel/decisions.log
-
-# With drift detection
-sentinel credentials --profile prod --policy-parameter /sentinel/policies/prod --require-sentinel
-```
-
-**Output (JSON):**
-
-```json
-{
-  "Version": 1,
-  "AccessKeyId": "ASIA...",
-  "SecretAccessKey": "...",
-  "SessionToken": "...",
-  "Expiration": "2026-01-17T11:30:00Z"
-}
-```
-
-**Exit Codes:**
-
-| Code | Meaning |
-|------|---------|
-| 0 | Credentials issued successfully |
-| 1 | Access denied or error |
+> **DEPRECATED in v1.22:** The `sentinel credentials` command has been removed. Use `sentinel exec --remote-server` with Lambda TVM instead. See [TVM Migration Guide](../TVM_MIGRATION.md) for migration instructions.
 
 ---
 
 ### exec
 
-Execute a command with policy-gated AWS credentials.
+Execute a command with TVM-vended AWS credentials.
 
 > **Security Note:** Users can run ANY command with vended credentials. Sentinel controls which credentials users can obtain (via policy evaluation), not which commands they execute. Grant Sentinel access only to users you trust with the full scope of the profile's IAM permissions. See [Trust Model](../SECURITY.md#trust-model) for details.
 
 **Usage:**
 ```bash
-sentinel exec --profile PROFILE --policy-parameter PATH [flags] [-- command args...]
+sentinel exec --remote-server REMOTE-SERVER --profile PROFILE [flags] [-- command args...]
 ```
 
 **Flags:**
 
 | Flag | Description | Required |
 |------|-------------|----------|
-| `--profile` | Name of the AWS profile | Yes |
-| `--policy-parameter` | SSM parameter path | Yes |
-| `--region` | AWS region for SSM | No |
-| `--duration` / `-d` | Session duration | No (default: 1h) |
-| `--no-session` / `-n` | Skip GetSessionToken | No |
-| `--log-file` | Path to write decision logs | No |
-| `--log-stderr` | Write decision logs to stderr | No |
-| `--aws-profile` | AWS profile for SSO credentials (optional, uses default chain if not specified) | No |
+| `--profile` | Profile name to request from TVM | Yes |
+| `--remote-server` | TVM Lambda URL | Yes |
+| `--region` | AWS region (passed to subprocess environment) | No |
+
+**How It Works:**
+
+1. Client signs request with your AWS credentials (SigV4)
+2. API Gateway validates IAM authentication
+3. Lambda TVM loads policy from SSM
+4. Lambda evaluates policy against your identity
+5. If allowed, Lambda calls AssumeRole with SourceIdentity
+6. Lambda returns temporary credentials
+7. Command runs with credentials auto-refreshing
 
 **Examples:**
 
 ```bash
-# Start a shell
-sentinel exec --profile dev --policy-parameter /sentinel/policies/dev
+# Execute a command
+sentinel exec --remote-server "$SENTINEL_TVM_URL" --profile dev -- aws s3 ls
 
-# Run a specific command
-sentinel exec --profile dev --policy-parameter /sentinel/policies/dev -- aws s3 ls
+# Start interactive shell
+sentinel exec --remote-server "$SENTINEL_TVM_URL" --profile dev -- bash
 
-# With custom duration
-sentinel exec --profile dev --policy-parameter /sentinel/policies/dev -d 2h -- terraform plan
+# With region override
+sentinel exec --remote-server "$SENTINEL_TVM_URL" --profile dev --region us-west-2 -- terraform plan
 ```
 
 **Environment Variables Set:**
 
 | Variable | Value |
 |----------|-------|
-| `AWS_ACCESS_KEY_ID` | Access key ID |
-| `AWS_SECRET_ACCESS_KEY` | Secret access key |
-| `AWS_SESSION_TOKEN` | Session token |
-| `AWS_CREDENTIAL_EXPIRATION` | ISO8601 expiration time |
-| `AWS_SENTINEL` | Profile name (prevents nesting) |
+| `AWS_CONTAINER_CREDENTIALS_FULL_URI` | TVM endpoint for credential vending |
+| `AWS_SENTINEL` | Profile name (prevents nested sessions) |
+| `AWS_REGION` | AWS region (if --region flag provided) |
 
-#### Environment Variables
+**Environment Variables:**
 
 | Variable | Description |
 |----------|-------------|
-| `SENTINEL_SESSION_TABLE` | Default DynamoDB table for session tracking in server mode. Overridden by `--session-table` flag. |
+| `SENTINEL_TVM_URL` | Default TVM URL. Can be used instead of --remote-server flag. |
 
 **Example:**
 ```bash
-export SENTINEL_SESSION_TABLE=sentinel-sessions
-sentinel exec --server --profile prod -- aws s3 ls
-# Session tracking enabled automatically
+export SENTINEL_TVM_URL="https://abc123.execute-api.us-east-1.amazonaws.com"
+sentinel exec --remote-server "$SENTINEL_TVM_URL" --profile prod -- aws s3 ls
 ```
 
-#### Server Mode
+**Exit Codes:**
 
-Server mode starts a local credential server that evaluates policy on every credential request. This enables real-time revocation - changing policy immediately affects subsequent credential requests.
+| Code | Meaning |
+|------|---------|
+| 0 | Success |
+| 1 | Missing required flag (--remote-server or --profile) |
+| >0 | Command exit code |
 
-**Flags:**
-- `--server, -s` - Enable server mode (starts credential server instead of env vars)
-- `--server-port PORT` - Port for credential server (default: auto-assigned)
-- `--server-duration` - Session duration in server mode (default: 15m for rapid revocation)
-- `--session-table TABLE` - DynamoDB table for session tracking (optional, enables revocation). Falls back to `SENTINEL_SESSION_TABLE` env var.
-- `--lazy` - Skip credential prefetch on server startup
-- `--auto-login` - Automatically trigger SSO login when credentials are expired or missing
-- `--stdout` - Print SSO URL instead of opening browser (used with --auto-login)
-
-**How it works:**
-
-1. Server listens on localhost with a random auth token
-2. Sets `AWS_CONTAINER_CREDENTIALS_FULL_URI` for the subprocess
-3. Each credential request from the subprocess triggers policy evaluation
-4. Credentials are served or denied based on current policy
-
-**Example:**
-
-```bash
-# Start terraform with server mode credentials
-sentinel exec --server --profile production -- terraform plan
-
-# Server mode with explicit port
-sentinel exec --server --server-port 9999 --profile staging -- aws s3 ls
-```
-
-**Server mode vs standard exec:**
-
-| Aspect | Standard exec | Server mode |
-|--------|--------------|-------------|
-| Policy evaluation | Once at startup | Every credential request |
-| Revocation timing | Next exec invocation | Immediate (next request) |
-| Credential delivery | Environment variables | HTTP credential server |
-| Credential lifetime | Full session duration | Can be shorter TTL |
-| Use case | Short-lived commands | Long-running processes |
-
-**When to use server mode:**
-
-- Long-running processes that need revocation capability
-- Profiles requiring real-time access control
-- Compliance scenarios requiring per-request audit
-- Terraform/CDK operations on sensitive infrastructure
-
-**Incompatible flags:**
-- `--server` cannot be combined with `--no-session` (server requires session credentials)
+> **Note:** In v1.22+, all credential vending happens through Lambda TVM. Classic mode and local server mode (`--server`) have been removed. See [Lambda TVM Deployment](../LAMBDA_TVM_DEPLOYMENT.md) for setup instructions.
 
 ---
 
@@ -1597,7 +1504,7 @@ The policy username is used for matching against Sentinel policy rules.
 
 ## Server Session Commands
 
-These commands manage server sessions when using `sentinel exec --server` with session tracking enabled via `--session-table`.
+> **DEPRECATED in v1.22:** These commands managed sessions for local CLI server mode, which has been removed. In v1.22+, session tracking is handled by Lambda TVM with DynamoDB.
 
 ### server-sessions
 
@@ -1775,7 +1682,11 @@ sentinel server-revoke a1b2c3d4e5f67890 \
 
 ### shell init
 
-Generate shell wrapper functions for all Sentinel profiles discovered from SSM Parameter Store. This command simplifies daily usage by creating shell functions that wrap `sentinel exec` with the appropriate profile and policy-parameter flags.
+> **DEPRECATED in v1.22:** The `sentinel shell init` command generated wrappers for classic mode. Use shell aliases with `--remote-server` instead (see [Multi-Profile Configuration](deployment.md#multi-profile-configuration)).
+
+**Historical behavior (v1.21 and earlier):**
+
+Generate shell wrapper functions for all Sentinel profiles discovered from SSM Parameter Store. This command simplified daily usage by creating shell functions that wrapped `sentinel exec` with the appropriate profile and policy-parameter flags.
 
 **Usage:**
 ```bash

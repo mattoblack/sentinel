@@ -45,6 +45,28 @@ A production Sentinel deployment involves:
 └─────────────────────────────────────────────────────────────┘
 ```
 
+## Lambda TVM Deployment
+
+**Sentinel v1.22+ requires Lambda TVM for credential vending.**
+
+### Deploy with Terraform
+
+```bash
+cd terraform/sentinel-tvm
+terraform init
+terraform apply -var="region=us-east-1"
+
+export SENTINEL_TVM_URL=$(terraform output -raw api_endpoint)
+```
+
+See [Lambda TVM Deployment](../LAMBDA_TVM_DEPLOYMENT.md) for detailed setup.
+
+### Required IAM Permissions
+
+- **Lambda execution role** must assume protected roles
+- **Clients** need `execute-api:Invoke` permission
+- See deployment guide for complete IAM policies
+
 ## SSM Parameter Store Setup
 
 ### Bootstrap Command
@@ -374,37 +396,71 @@ aws dynamodb create-table \
 
 ## Multi-Profile Configuration
 
-### AWS Config
+> **Note:** In v1.22+, use `sentinel exec --remote-server` with Lambda TVM. The `credential_process` integration has been removed.
 
-Configure each profile in `~/.aws/config`:
+### Using sentinel exec
 
-```ini
-[profile dev]
-credential_process = sentinel credentials --profile dev --policy-parameter /sentinel/policies/dev
+Set TVM URL once as an environment variable:
 
-[profile staging]
-credential_process = sentinel credentials --profile staging --policy-parameter /sentinel/policies/staging
-
-[profile prod]
-credential_process = sentinel credentials --profile prod --policy-parameter /sentinel/policies/prod --log-file /var/log/sentinel/decisions.log
+```bash
+export SENTINEL_TVM_URL="https://YOUR-API-ID.execute-api.REGION.amazonaws.com"
 ```
 
-### Shared Parameters
+Access each profile with the TVM:
 
-Use a shared policy parameter for multiple profiles:
+```bash
+# Development environment
+sentinel exec --remote-server "$SENTINEL_TVM_URL" --profile dev -- aws s3 ls
 
-```ini
-[profile dev]
-credential_process = sentinel credentials --profile dev --policy-parameter /sentinel/policies/default
+# Staging environment
+sentinel exec --remote-server "$SENTINEL_TVM_URL" --profile staging -- aws s3 ls
 
-[profile staging]
-credential_process = sentinel credentials --profile staging --policy-parameter /sentinel/policies/default
-
-[profile prod]
-credential_process = sentinel credentials --profile prod --policy-parameter /sentinel/policies/default
+# Production environment
+sentinel exec --remote-server "$SENTINEL_TVM_URL" --profile prod -- aws s3 ls
 ```
 
-The policy can contain rules for all profiles:
+### Shell Aliases for Convenience
+
+Add to `~/.bashrc` or `~/.zshrc`:
+
+```bash
+# Sentinel TVM URL
+export SENTINEL_TVM_URL="https://YOUR-API-ID.execute-api.REGION.amazonaws.com"
+
+# Profile aliases
+alias sentinel-dev='sentinel exec --remote-server "$SENTINEL_TVM_URL" --profile dev --'
+alias sentinel-staging='sentinel exec --remote-server "$SENTINEL_TVM_URL" --profile staging --'
+alias sentinel-prod='sentinel exec --remote-server "$SENTINEL_TVM_URL" --profile prod --'
+```
+
+Usage:
+
+```bash
+sentinel-dev aws s3 ls
+sentinel-staging terraform plan
+sentinel-prod kubectl get pods
+```
+
+### SDK Integration (No sentinel exec wrapper)
+
+For direct SDK usage without the `sentinel exec` wrapper:
+
+```bash
+export AWS_CONTAINER_CREDENTIALS_FULL_URI="$SENTINEL_TVM_URL?profile=prod"
+
+# AWS CLI auto-fetches from TVM
+aws s3 ls
+
+# boto3 auto-fetches from TVM
+python app.py
+
+# Terraform AWS provider auto-fetches from TVM
+terraform apply
+```
+
+### Policy Configuration
+
+TVM evaluates policies stored in SSM. The policy can contain rules for all profiles:
 
 ```yaml
 version: "1"
@@ -626,31 +682,34 @@ resource "aws_dynamodb_table" "sentinel_sessions" {
 
 ## Logging Setup
 
-### File Logging
+> **Note:** In v1.22+, credential vending happens through Lambda TVM. All decision logs are automatically sent to CloudWatch Logs.
+
+### CloudWatch Logs (Lambda TVM)
+
+Lambda TVM automatically logs all credential requests and policy decisions to CloudWatch Logs:
 
 ```bash
-# Create log directory
-sudo mkdir -p /var/log/sentinel
-sudo chown $USER /var/log/sentinel
+# View TVM logs
+aws logs tail /aws/lambda/sentinel-tvm --follow
 
-# Configure in credential_process
-credential_process = sentinel credentials --profile prod --policy-parameter /sentinel/policies/prod --log-file /var/log/sentinel/decisions.log
+# Search for specific user
+aws logs filter-log-events \
+  --log-group-name /aws/lambda/sentinel-tvm \
+  --filter-pattern "alice"
+
+# Search for denials
+aws logs filter-log-events \
+  --log-group-name /aws/lambda/sentinel-tvm \
+  --filter-pattern "DENY"
 ```
 
-### Log Rotation
-
-```
-# /etc/logrotate.d/sentinel
-/var/log/sentinel/*.log {
-    daily
-    rotate 30
-    compress
-    delaycompress
-    missingok
-    notifempty
-    create 0644 $USER $USER
-}
-```
+Log entries include:
+- Timestamp
+- Requester identity
+- Profile requested
+- Policy decision (ALLOW/DENY)
+- Reason
+- Source IP
 
 ### CloudWatch Logs
 
