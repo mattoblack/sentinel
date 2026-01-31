@@ -69,39 +69,45 @@ func newDynamoDBStoreWithClient(client dynamoDBAPI, tableName string) *DynamoDBS
 // dynamoItem represents the DynamoDB item structure for a BreakGlassEvent.
 // It uses explicit field mapping for proper serialization of Go types.
 type dynamoItem struct {
-	ID            string `dynamodbav:"id"`
-	Invoker       string `dynamodbav:"invoker"`
-	Profile       string `dynamodbav:"profile"`
-	ReasonCode    string `dynamodbav:"reason_code"`
-	Justification string `dynamodbav:"justification"`
-	Duration      int64  `dynamodbav:"duration"`      // nanoseconds
-	Status        string `dynamodbav:"status"`        // BreakGlassStatus as string
-	CreatedAt     string `dynamodbav:"created_at"`    // RFC3339Nano
-	UpdatedAt     string `dynamodbav:"updated_at"`    // RFC3339Nano
-	ExpiresAt     string `dynamodbav:"expires_at"`    // RFC3339Nano
-	TTL           int64  `dynamodbav:"ttl"`           // Unix timestamp for DynamoDB TTL
-	ClosedBy      string `dynamodbav:"closed_by"`     // may be empty
-	ClosedReason  string `dynamodbav:"closed_reason"` // may be empty
-	RequestID     string `dynamodbav:"request_id"`    // may be empty
+	ID             string `dynamodbav:"id"`
+	Invoker        string `dynamodbav:"invoker"`
+	Profile        string `dynamodbav:"profile"`
+	ReasonCode     string `dynamodbav:"reason_code"`
+	Justification  string `dynamodbav:"justification"`
+	Duration       int64  `dynamodbav:"duration"`       // nanoseconds
+	Status         string `dynamodbav:"status"`         // BreakGlassStatus as string
+	CreatedAt      string `dynamodbav:"created_at"`     // RFC3339Nano
+	UpdatedAt      string `dynamodbav:"updated_at"`     // RFC3339Nano
+	ExpiresAt      string `dynamodbav:"expires_at"`     // RFC3339Nano
+	TTL            int64  `dynamodbav:"ttl"`            // Unix timestamp for DynamoDB TTL
+	ClosedBy       string `dynamodbav:"closed_by"`      // may be empty
+	ClosedReason   string `dynamodbav:"closed_reason"`  // may be empty
+	RequestID      string `dynamodbav:"request_id"`     // may be empty
+	MFAVerified    bool   `dynamodbav:"mfa_verified"`   // MFA verification status
+	MFAMethod      string `dynamodbav:"mfa_method"`     // MFA method used (totp, sms)
+	MFAChallengeID string `dynamodbav:"mfa_challenge_id"` // MFA challenge ID for SMS
 }
 
 // eventToItem converts a BreakGlassEvent to a DynamoDB item structure.
 func eventToItem(event *BreakGlassEvent) *dynamoItem {
 	return &dynamoItem{
-		ID:            event.ID,
-		Invoker:       event.Invoker,
-		Profile:       event.Profile,
-		ReasonCode:    string(event.ReasonCode),
-		Justification: event.Justification,
-		Duration:      int64(event.Duration),
-		Status:        string(event.Status),
-		CreatedAt:     event.CreatedAt.Format(time.RFC3339Nano),
-		UpdatedAt:     event.UpdatedAt.Format(time.RFC3339Nano),
-		ExpiresAt:     event.ExpiresAt.Format(time.RFC3339Nano),
-		TTL:           event.ExpiresAt.Unix(),
-		ClosedBy:      event.ClosedBy,
-		ClosedReason:  event.ClosedReason,
-		RequestID:     event.RequestID,
+		ID:             event.ID,
+		Invoker:        event.Invoker,
+		Profile:        event.Profile,
+		ReasonCode:     string(event.ReasonCode),
+		Justification:  event.Justification,
+		Duration:       int64(event.Duration),
+		Status:         string(event.Status),
+		CreatedAt:      event.CreatedAt.Format(time.RFC3339Nano),
+		UpdatedAt:      event.UpdatedAt.Format(time.RFC3339Nano),
+		ExpiresAt:      event.ExpiresAt.Format(time.RFC3339Nano),
+		TTL:            event.ExpiresAt.Unix(),
+		ClosedBy:       event.ClosedBy,
+		ClosedReason:   event.ClosedReason,
+		RequestID:      event.RequestID,
+		MFAVerified:    event.MFAVerified,
+		MFAMethod:      event.MFAMethod,
+		MFAChallengeID: event.MFAChallengeID,
 	}
 }
 
@@ -121,19 +127,22 @@ func itemToEvent(item *dynamoItem) (*BreakGlassEvent, error) {
 	}
 
 	return &BreakGlassEvent{
-		ID:            item.ID,
-		Invoker:       item.Invoker,
-		Profile:       item.Profile,
-		ReasonCode:    ReasonCode(item.ReasonCode),
-		Justification: item.Justification,
-		Duration:      time.Duration(item.Duration),
-		Status:        BreakGlassStatus(item.Status),
-		CreatedAt:     createdAt,
-		UpdatedAt:     updatedAt,
-		ExpiresAt:     expiresAt,
-		ClosedBy:      item.ClosedBy,
-		ClosedReason:  item.ClosedReason,
-		RequestID:     item.RequestID,
+		ID:             item.ID,
+		Invoker:        item.Invoker,
+		Profile:        item.Profile,
+		ReasonCode:     ReasonCode(item.ReasonCode),
+		Justification:  item.Justification,
+		Duration:       time.Duration(item.Duration),
+		Status:         BreakGlassStatus(item.Status),
+		CreatedAt:      createdAt,
+		UpdatedAt:      updatedAt,
+		ExpiresAt:      expiresAt,
+		ClosedBy:       item.ClosedBy,
+		ClosedReason:   item.ClosedReason,
+		RequestID:      item.RequestID,
+		MFAVerified:    item.MFAVerified,
+		MFAMethod:      item.MFAMethod,
+		MFAChallengeID: item.MFAChallengeID,
 	}, nil
 }
 
