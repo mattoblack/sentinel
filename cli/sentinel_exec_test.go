@@ -492,3 +492,186 @@ func TestBuildTVMURL_EdgeCases(t *testing.T) {
 		})
 	}
 }
+
+func TestSentinelExecCommand_ErrorMessages_Actionable(t *testing.T) {
+	// Test that all error scenarios produce actionable error messages
+	// Error messages should tell user WHAT failed, WHY, and HOW to fix it
+
+	tests := []struct {
+		name        string
+		setup       func(t *testing.T) SentinelExecCommandInput
+		mustContain []string
+		description string
+	}{
+		{
+			name: "missing remote-server",
+			setup: func(t *testing.T) SentinelExecCommandInput {
+				t.Setenv("AWS_SENTINEL", "")
+				return SentinelExecCommandInput{
+					ProfileName:  "test-profile",
+					RemoteServer: "", // Missing
+				}
+			},
+			mustContain: []string{"remote-server", "TVM", "sentinel tvm deploy"},
+			description: "should mention remote-server requirement, TVM, and how to deploy",
+		},
+		{
+			name: "nested subshell",
+			setup: func(t *testing.T) SentinelExecCommandInput {
+				t.Setenv("AWS_SENTINEL", "existing-profile")
+				return SentinelExecCommandInput{
+					ProfileName:  "test-profile",
+					RemoteServer: "https://tvm.example.com",
+				}
+			},
+			mustContain: []string{"exit", "unset AWS_SENTINEL"},
+			description: "should mention exit and unset AWS_SENTINEL as solutions",
+		},
+		{
+			name: "TVM 403 forbidden",
+			setup: func(t *testing.T) SentinelExecCommandInput {
+				t.Setenv("AWS_SENTINEL", "")
+				// Create mock server that returns 403
+				tvmServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.WriteHeader(http.StatusForbidden)
+					w.Write([]byte(`{"Code":"AccessDenied","Message":"Permission denied"}`))
+				}))
+				t.Cleanup(tvmServer.Close)
+
+				return SentinelExecCommandInput{
+					ProfileName:  "test-profile",
+					RemoteServer: tvmServer.URL,
+					Command:      "echo",
+					Args:         []string{"test"},
+				}
+			},
+			mustContain: []string{"credentials", "TVM"},
+			description: "should mention credentials and TVM for permission errors",
+		},
+		{
+			name: "TVM 500 internal error",
+			setup: func(t *testing.T) SentinelExecCommandInput {
+				t.Setenv("AWS_SENTINEL", "")
+				// Create mock server that returns 500
+				tvmServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.WriteHeader(http.StatusInternalServerError)
+					w.Write([]byte(`{"Code":"InternalError","Message":"Server error"}`))
+				}))
+				t.Cleanup(tvmServer.Close)
+
+				return SentinelExecCommandInput{
+					ProfileName:  "test-profile",
+					RemoteServer: tvmServer.URL,
+					Command:      "echo",
+					Args:         []string{"test"},
+				}
+			},
+			mustContain: []string{"credentials", "TVM"},
+			description: "should mention credentials and TVM for server errors",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			input := tt.setup(t)
+
+			_, err := SentinelExecCommand(context.Background(), input, nil)
+			if err == nil {
+				t.Fatalf("%s: expected error, got nil", tt.description)
+			}
+
+			errMsg := err.Error()
+
+			// Verify all required substrings are present
+			for _, required := range tt.mustContain {
+				if !strings.Contains(errMsg, required) {
+					t.Errorf("%s: error message should contain %q\nGot: %s",
+						tt.description, required, errMsg)
+				}
+			}
+		})
+	}
+}
+
+func TestSentinelExecCommand_EnvironmentVariableSetup(t *testing.T) {
+	// Test that the TVM credential fetch results in proper environment setup
+	// We verify this by checking that credentials are passed to the subprocess
+
+	tvmServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Verify profile parameter
+		if r.URL.Query().Get("profile") != "test-profile" {
+			t.Error("expected profile=test-profile in TVM request")
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte(`{
+			"AccessKeyId": "AKIAIOSFODNN7EXAMPLE",
+			"SecretAccessKey": "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+			"Token": "IQoJb3JpZ2luX2VjEHoaCXVzLWVhc3QtMSJHMEUCIQDEXAMPLE",
+			"Expiration": "2025-01-01T12:00:00Z"
+		}`))
+	}))
+	defer tvmServer.Close()
+
+	t.Setenv("AWS_SENTINEL", "")
+
+	t.Run("credentials set in environment", func(t *testing.T) {
+		input := SentinelExecCommandInput{
+			ProfileName:  "test-profile",
+			RemoteServer: tvmServer.URL,
+			Command:      "printenv",
+			Args:         []string{"AWS_ACCESS_KEY_ID"},
+		}
+
+		// This will actually execute printenv and show the access key
+		// If credentials weren't set, printenv would return empty
+		exitCode, err := SentinelExecCommand(context.Background(), input, nil)
+
+		// Should succeed (exit code 0)
+		if err != nil {
+			t.Errorf("expected no error, got: %v", err)
+		}
+		if exitCode != 0 {
+			t.Errorf("expected exit code 0, got: %d", exitCode)
+		}
+	})
+
+	t.Run("AWS_SENTINEL marker set", func(t *testing.T) {
+		input := SentinelExecCommandInput{
+			ProfileName:  "test-profile",
+			RemoteServer: tvmServer.URL,
+			Command:      "printenv",
+			Args:         []string{"AWS_SENTINEL"},
+		}
+
+		// AWS_SENTINEL should be set to the profile name
+		exitCode, err := SentinelExecCommand(context.Background(), input, nil)
+
+		if err != nil {
+			t.Errorf("expected no error, got: %v", err)
+		}
+		if exitCode != 0 {
+			t.Errorf("expected exit code 0, got: %d", exitCode)
+		}
+	})
+
+	t.Run("AWS_REGION set when specified", func(t *testing.T) {
+		input := SentinelExecCommandInput{
+			ProfileName:  "test-profile",
+			RemoteServer: tvmServer.URL,
+			Region:       "us-west-2",
+			Command:      "printenv",
+			Args:         []string{"AWS_REGION"},
+		}
+
+		exitCode, err := SentinelExecCommand(context.Background(), input, nil)
+
+		if err != nil {
+			t.Errorf("expected no error, got: %v", err)
+		}
+		if exitCode != 0 {
+			t.Errorf("expected exit code 0, got: %d", exitCode)
+		}
+	})
+}
