@@ -43,11 +43,18 @@ func (v Version) String() string {
 }
 
 // Policy is the top-level container for access rules.
-// It contains a version identifier and a list of rules that are
-// evaluated in order to determine access decisions.
+// It contains a version identifier, optional profile metadata,
+// and a list of rules that are evaluated in order to determine access decisions.
 type Policy struct {
-	Version Version `yaml:"version" json:"version"`
-	Rules   []Rule  `yaml:"rules" json:"rules"`
+	Version Version        `yaml:"version" json:"version"`
+	Profile *ProfileConfig `yaml:"profile,omitempty" json:"profile,omitempty"`
+	Rules   []Rule         `yaml:"rules" json:"rules"`
+}
+
+// ProfileConfig contains metadata about the AWS profile/role for this policy.
+// Used to map profile names to actual role ARNs for credential vending.
+type ProfileConfig struct {
+	RoleARN string `yaml:"role_arn,omitempty" json:"role_arn,omitempty"`
 }
 
 // Rule defines a single access control rule.

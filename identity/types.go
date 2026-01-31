@@ -4,24 +4,24 @@
 //
 // # SourceIdentity Format
 //
-// The SourceIdentity format is: sentinel:<user>:<approval-marker>:<request-id>
+// The SourceIdentity format is: sentinel-<user>-<approval-marker>-<request-id>
 //
 // Components:
-//   - "sentinel:" - Fixed prefix identifying Sentinel-issued credentials
+//   - "sentinel-" - Fixed prefix identifying Sentinel-issued credentials
 //   - user - Sanitized username (alphanumeric only, max 20 chars)
 //   - approval-marker - Either an 8-char hex approval ID or "direct" for non-approved access
 //   - request-id - 8-character lowercase hex string (32 bits of entropy)
 //
 // Examples:
-//   - sentinel:alice:direct:a1b2c3d4 (direct/non-approved access)
-//   - sentinel:alice:abcd1234:a1b2c3d4 (approved access with approval ID abcd1234)
+//   - sentinel-alice-direct-a1b2c3d4 (direct/non-approved access)
+//   - sentinel-alice-abcd1234-a1b2c3d4 (approved access with approval ID abcd1234)
 //
 // This format enables AWS SCPs to distinguish between approved and non-approved
 // access by checking the third component of the SourceIdentity.
 //
 // # Legacy Format (Backward Compatible)
 //
-// The legacy format sentinel:<user>:<request-id> is still supported for parsing
+// The legacy format sentinel-<user>-<request-id> is still supported for parsing
 // but new credentials always use the 4-part format.
 //
 // # AWS Constraints
@@ -33,11 +33,11 @@
 //   - Propagates through role chaining via session tags
 //
 // The format is designed to stay well under these limits:
-//   - Prefix "sentinel:" = 9 chars
+//   - Prefix "sentinel-" = 9 chars
 //   - User (max) = 20 chars
-//   - Separator ":" = 1 char
+//   - Separator "-" = 1 char
 //   - Approval-marker (max) = 16 chars (approval IDs are 8 hex chars, "direct" is 6 chars)
-//   - Separator ":" = 1 char
+//   - Separator "-" = 1 char
 //   - Request-ID = 8 chars
 //   - Total max = 55 chars (well under 64)
 package identity
@@ -72,7 +72,8 @@ const (
 	DirectAccessMarker = "direct"
 
 	// separator is the delimiter between components.
-	separator = ":"
+	// Must be AWS-compliant: [\w+=,.@-]* (no colons allowed!)
+	separator = "-"
 )
 
 var (
@@ -92,10 +93,10 @@ var (
 	ErrInvalidApprovalID = errors.New("approval-id must be exactly 8 lowercase hex characters or empty for direct access")
 
 	// ErrInvalidFormat indicates the SourceIdentity string format is invalid.
-	ErrInvalidFormat = errors.New("invalid SourceIdentity format: expected sentinel:<user>:<approval-marker>:<request-id>")
+	ErrInvalidFormat = errors.New("invalid SourceIdentity format: expected sentinel-<user>-<approval-marker>-<request-id>")
 
-	// ErrWrongPrefix indicates the SourceIdentity doesn't start with "sentinel:".
-	ErrWrongPrefix = errors.New("SourceIdentity must start with 'sentinel:'")
+	// ErrWrongPrefix indicates the SourceIdentity doesn't start with "sentinel-".
+	ErrWrongPrefix = errors.New("SourceIdentity must start with 'sentinel-'")
 )
 
 // userRegex matches valid usernames (alphanumeric only).

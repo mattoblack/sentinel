@@ -23,6 +23,7 @@ resource "aws_iam_role" "tvm_execution" {
 
 # Policy: Assume Protected Roles
 # Allows Lambda to assume roles following SentinelProtected-* naming convention
+# and AWS SSO roles for credential vending
 resource "aws_iam_role_policy" "assume_protected_roles" {
   name = "${var.function_name}-assume-protected-roles"
   role = aws_iam_role.tvm_execution.id
@@ -33,13 +34,17 @@ resource "aws_iam_role_policy" "assume_protected_roles" {
       {
         Sid    = "AssumeProtectedRoles"
         Effect = "Allow"
-        Action = "sts:AssumeRole"
+        Action = [
+          "sts:AssumeRole",
+          "sts:SetSourceIdentity"
+        ]
         Resource = [
-          "arn:aws:iam::*:role/SentinelProtected-*"
+          "arn:aws:iam::*:role/SentinelProtected-*",
+          "arn:aws:iam::*:role/aws-reserved/sso.amazonaws.com/*"
         ]
         Condition = {
           StringLike = {
-            "sts:SourceIdentity" = "sentinel:*"
+            "sts:SourceIdentity" = "sentinel-*"
           }
         }
       }
@@ -63,7 +68,8 @@ resource "aws_iam_role_policy" "read_policies" {
           "ssm:GetParametersByPath"
         ]
         Resource = [
-          "arn:aws:ssm:${local.region}:${local.account_id}:parameter/sentinel/policies/*"
+          "arn:aws:ssm:${local.region}:${local.account_id}:parameter/sentinel",
+          "arn:aws:ssm:${local.region}:${local.account_id}:parameter/sentinel/*"
         ]
       }
     ]

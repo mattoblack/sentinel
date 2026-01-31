@@ -263,10 +263,11 @@ func (h *Handler) HandleRequest(ctx context.Context, req events.APIGatewayV2HTTP
 			"Session has been revoked")
 	}
 
-	// Build RoleARN from profile
-	// For now, use profile directly as RoleARN
-	// Phase 100 will add profile lookup
+	// Build RoleARN from policy profile config or fall back to profile name
 	roleARN := profile
+	if loadedPolicy.Profile != nil && loadedPolicy.Profile.RoleARN != "" {
+		roleARN = loadedPolicy.Profile.RoleARN
+	}
 
 	// Build VendInput
 	vendInput := &VendInput{
