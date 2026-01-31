@@ -18,15 +18,25 @@ import (
 	"github.com/byteness/aws-vault/v7/infrastructure"
 )
 
-// skipIfNoAWS skips the test if AWS credentials are not available.
+// skipIfNoAWS skips the test if AWS credentials are not available or invalid.
 // This allows tests to pass gracefully in CI/CD environments without AWS access.
+// It validates credentials by attempting to list DynamoDB tables.
 func skipIfNoAWS(t *testing.T) {
 	t.Helper()
 
 	ctx := context.Background()
-	_, err := config.LoadDefaultConfig(ctx)
+	cfg, err := config.LoadDefaultConfig(ctx)
 	if err != nil {
 		t.Skipf("AWS credentials not available, skipping DynamoDB integration test: %v", err)
+	}
+
+	// Validate credentials work by attempting a simple AWS API call
+	client := dynamodb.NewFromConfig(cfg)
+	_, err = client.ListTables(ctx, &dynamodb.ListTablesInput{
+		Limit: aws.Int32(1),
+	})
+	if err != nil {
+		t.Skipf("AWS credentials invalid or insufficient permissions, skipping DynamoDB integration test: %v", err)
 	}
 }
 
