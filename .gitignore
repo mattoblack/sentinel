@@ -37,3 +37,18 @@ docs/VISION.md
 .planning/
 /sentinel-cli
 /sentinel/aws-vault
+
+# Build outputs
+bin/
+sentinel/main
+sentinel-test
+
+# Test artifacts
+sentinel-admin-complete.json
+
+# Terraform
+**/.terraform/
+**/.terraform.lock.hcl
+**/terraform.tfstate
+**/terraform.tfstate.backup
+**/terraform.tfstate.*.backup
