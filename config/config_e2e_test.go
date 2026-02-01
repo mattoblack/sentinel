@@ -543,3 +543,364 @@ rules:
 }
 
 // Note: TestResultSummary_Compute already exists in types_test.go
+
+// ==================== TASK 2: Template generation and round-trip validation tests ====================
+
+// TestDetectConfigType_AllTypes verifies auto-detection for all 5 config types.
+func TestDetectConfigType_AllTypes(t *testing.T) {
+	tests := []struct {
+		name     string
+		content  string
+		expected ConfigType
+	}{
+		{
+			name: "policy",
+			content: `
+version: "1"
+rules:
+  - name: test
+    effect: allow
+    conditions:
+      profiles: [dev]
+`,
+			expected: ConfigTypePolicy,
+		},
+		{
+			name: "approval",
+			content: `
+version: "1"
+rules:
+  - name: test
+    approvers: [alice@example.com]
+    profiles: [dev]
+`,
+			expected: ConfigTypeApproval,
+		},
+		{
+			name: "breakglass",
+			content: `
+version: "1"
+rules:
+  - name: test
+    users: [admin@example.com]
+    allowed_reason_codes: [incident]
+    profiles: [prod]
+`,
+			expected: ConfigTypeBreakGlass,
+		},
+		{
+			name: "ratelimit_cooldown",
+			content: `
+version: "1"
+rules:
+  - name: test
+    cooldown: 5m
+    profiles: [prod]
+`,
+			expected: ConfigTypeRateLimit,
+		},
+		{
+			name: "ratelimit_max_per_user",
+			content: `
+version: "1"
+rules:
+  - name: test
+    max_per_user: 5
+    profiles: [prod]
+`,
+			expected: ConfigTypeRateLimit,
+		},
+		{
+			name: "bootstrap_policy_root",
+			content: `
+policy_root: /sentinel/policies
+profiles:
+  - name: dev
+`,
+			expected: ConfigTypeBootstrap,
+		},
+		{
+			name: "bootstrap_profiles_only",
+			content: `
+profiles:
+  - name: dev
+  - name: staging
+`,
+			expected: ConfigTypeBootstrap,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			detected := DetectConfigType([]byte(tt.content))
+			if detected != tt.expected {
+				t.Errorf("Expected %s, got %s", tt.expected, detected)
+			}
+		})
+	}
+}
+
+// TestDetectConfigType_DefaultsToPolicy verifies fallback behavior.
+func TestDetectConfigType_DefaultsToPolicy(t *testing.T) {
+	// Ambiguous YAML that doesn't match any type
+	content := []byte(`
+key: value
+other: data
+`)
+
+	detected := DetectConfigType(content)
+	if detected != ConfigTypePolicy {
+		t.Errorf("Expected default ConfigTypePolicy, got %s", detected)
+	}
+}
+
+// TestDetectConfigType_InvalidYAML verifies fallback for invalid YAML.
+func TestDetectConfigType_InvalidYAML(t *testing.T) {
+	content := []byte(`{{{ not valid yaml`)
+
+	detected := DetectConfigType(content)
+	if detected != ConfigTypePolicy {
+		t.Errorf("Expected default ConfigTypePolicy for invalid YAML, got %s", detected)
+	}
+}
+
+// TestGenerateTemplate_Basic_Profiles verifies basic template generation.
+func TestGenerateTemplate_Basic_Profiles(t *testing.T) {
+	profiles := []string{"dev", "staging", "production"}
+
+	output, err := GenerateTemplate(TemplateBasic, profiles, nil)
+	if err != nil {
+		t.Fatalf("GenerateTemplate failed: %v", err)
+	}
+
+	// Verify Policy output is non-empty and contains all profile names
+	if output.Policy == "" {
+		t.Error("Expected non-empty Policy output")
+	}
+	for _, profile := range profiles {
+		if !strings.Contains(output.Policy, profile) {
+			t.Errorf("Policy output missing profile: %s", profile)
+		}
+	}
+	if !strings.Contains(output.Policy, "allow") {
+		t.Error("Policy output missing 'allow' effect")
+	}
+
+	// Verify other outputs are empty for basic template
+	if output.Approval != "" {
+		t.Error("Expected empty Approval output for basic template")
+	}
+	if output.BreakGlass != "" {
+		t.Error("Expected empty BreakGlass output for basic template")
+	}
+	if output.RateLimit != "" {
+		t.Error("Expected empty RateLimit output for basic template")
+	}
+}
+
+// TestGenerateTemplate_Approvals_UsersAndProfiles verifies approvals template generation.
+func TestGenerateTemplate_Approvals_UsersAndProfiles(t *testing.T) {
+	profiles := []string{"dev", "production"}
+	users := []string{"alice@example.com", "bob@example.com"}
+
+	output, err := GenerateTemplate(TemplateApprovals, profiles, users)
+	if err != nil {
+		t.Fatalf("GenerateTemplate failed: %v", err)
+	}
+
+	// Verify Policy contains require_approval effect
+	if !strings.Contains(output.Policy, "require_approval") {
+		t.Error("Policy output missing 'require_approval' effect")
+	}
+
+	// Verify Approval contains both user names as approvers
+	for _, user := range users {
+		if !strings.Contains(output.Approval, user) {
+			t.Errorf("Approval output missing user: %s", user)
+		}
+	}
+
+	// Verify Approval contains business hours (09:00, 17:00)
+	if !strings.Contains(output.Approval, "09:00") {
+		t.Error("Approval output missing business hours start (09:00)")
+	}
+	if !strings.Contains(output.Approval, "17:00") {
+		t.Error("Approval output missing business hours end (17:00)")
+	}
+
+	// Verify BreakGlass and RateLimit are empty for approvals template
+	if output.BreakGlass != "" {
+		t.Error("Expected empty BreakGlass output for approvals template")
+	}
+	if output.RateLimit != "" {
+		t.Error("Expected empty RateLimit output for approvals template")
+	}
+}
+
+// TestGenerateTemplate_Full_AllSections verifies full template generation.
+func TestGenerateTemplate_Full_AllSections(t *testing.T) {
+	profiles := []string{"dev", "production"}
+	users := []string{"admin@example.com", "oncall@example.com"}
+
+	output, err := GenerateTemplate(TemplateFull, profiles, users)
+	if err != nil {
+		t.Fatalf("GenerateTemplate failed: %v", err)
+	}
+
+	// Verify all 4 outputs are non-empty
+	if output.Policy == "" {
+		t.Error("Expected non-empty Policy output for full template")
+	}
+	if output.Approval == "" {
+		t.Error("Expected non-empty Approval output for full template")
+	}
+	if output.BreakGlass == "" {
+		t.Error("Expected non-empty BreakGlass output for full template")
+	}
+	if output.RateLimit == "" {
+		t.Error("Expected non-empty RateLimit output for full template")
+	}
+
+	// Verify BreakGlass contains reason codes
+	if !strings.Contains(output.BreakGlass, "incident") {
+		t.Error("BreakGlass output missing reason code 'incident'")
+	}
+
+	// Verify RateLimit contains quota_window
+	if !strings.Contains(output.RateLimit, "quota_window") {
+		t.Error("RateLimit output missing 'quota_window' field")
+	}
+}
+
+// TestGenerateTemplate_RoundTrip_Basic verifies basic template passes validation.
+func TestGenerateTemplate_RoundTrip_Basic(t *testing.T) {
+	profiles := []string{"dev", "staging"}
+
+	output, err := GenerateTemplate(TemplateBasic, profiles, nil)
+	if err != nil {
+		t.Fatalf("GenerateTemplate failed: %v", err)
+	}
+
+	// Extract YAML content (skip comment lines)
+	content := []byte(stripComments(output.Policy))
+
+	// Validate
+	result := Validate(ConfigTypePolicy, content, "generated")
+	if !result.Valid {
+		t.Errorf("Generated basic template failed validation")
+		for _, issue := range result.Issues {
+			t.Logf("Issue: %s - %s", issue.Severity, issue.Message)
+		}
+	}
+}
+
+// TestGenerateTemplate_RoundTrip_Approvals verifies approvals template passes validation.
+func TestGenerateTemplate_RoundTrip_Approvals(t *testing.T) {
+	profiles := []string{"dev", "production"}
+	users := []string{"alice@example.com"}
+
+	output, err := GenerateTemplate(TemplateApprovals, profiles, users)
+	if err != nil {
+		t.Fatalf("GenerateTemplate failed: %v", err)
+	}
+
+	// Validate Policy output
+	policyContent := []byte(stripComments(output.Policy))
+	policyResult := Validate(ConfigTypePolicy, policyContent, "generated-policy")
+	if !policyResult.Valid {
+		t.Errorf("Generated approvals policy failed validation")
+		for _, issue := range policyResult.Issues {
+			t.Logf("Policy Issue: %s - %s", issue.Severity, issue.Message)
+		}
+	}
+
+	// Validate Approval output
+	approvalContent := []byte(stripComments(output.Approval))
+	approvalResult := Validate(ConfigTypeApproval, approvalContent, "generated-approval")
+	if !approvalResult.Valid {
+		t.Errorf("Generated approval policy failed validation")
+		for _, issue := range approvalResult.Issues {
+			t.Logf("Approval Issue: %s - %s", issue.Severity, issue.Message)
+		}
+	}
+}
+
+// TestGenerateTemplate_RoundTrip_Full verifies full template passes validation.
+func TestGenerateTemplate_RoundTrip_Full(t *testing.T) {
+	profiles := []string{"production"}
+	users := []string{"admin@example.com"}
+
+	output, err := GenerateTemplate(TemplateFull, profiles, users)
+	if err != nil {
+		t.Fatalf("GenerateTemplate failed: %v", err)
+	}
+
+	// Validate all 4 outputs
+	tests := []struct {
+		name       string
+		configType ConfigType
+		content    string
+	}{
+		{"policy", ConfigTypePolicy, output.Policy},
+		{"approval", ConfigTypeApproval, output.Approval},
+		{"breakglass", ConfigTypeBreakGlass, output.BreakGlass},
+		{"ratelimit", ConfigTypeRateLimit, output.RateLimit},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			content := []byte(stripComments(tt.content))
+			result := Validate(tt.configType, content, "generated-"+tt.name)
+			if !result.Valid {
+				t.Errorf("Generated %s config failed validation", tt.name)
+				for _, issue := range result.Issues {
+					t.Logf("%s Issue: %s - %s", tt.name, issue.Severity, issue.Message)
+				}
+			}
+		})
+	}
+}
+
+// TestGenerateTemplate_InvalidTemplateID verifies error for invalid template ID.
+func TestGenerateTemplate_InvalidTemplateID(t *testing.T) {
+	_, err := GenerateTemplate(TemplateID("bad"), []string{"dev"}, nil)
+	if err == nil {
+		t.Error("Expected error for invalid template ID")
+	}
+	if !strings.Contains(err.Error(), "invalid template ID") {
+		t.Errorf("Expected 'invalid template ID' error, got: %v", err)
+	}
+}
+
+// TestGenerateTemplate_NoProfiles verifies error for empty profiles.
+func TestGenerateTemplate_NoProfiles(t *testing.T) {
+	_, err := GenerateTemplate(TemplateBasic, []string{}, nil)
+	if err == nil {
+		t.Error("Expected error for empty profiles")
+	}
+	if !strings.Contains(err.Error(), "at least one profile") {
+		t.Errorf("Expected 'at least one profile' error, got: %v", err)
+	}
+}
+
+// TestGenerateTemplate_ApprovalsWithoutUsers verifies error for approvals without users.
+func TestGenerateTemplate_ApprovalsWithoutUsers(t *testing.T) {
+	_, err := GenerateTemplate(TemplateApprovals, []string{"dev"}, []string{})
+	if err == nil {
+		t.Error("Expected error for approvals template without users")
+	}
+	if !strings.Contains(err.Error(), "at least one user") {
+		t.Errorf("Expected 'at least one user' error, got: %v", err)
+	}
+}
+
+// TestGenerateTemplate_FullWithoutUsers verifies error for full without users.
+func TestGenerateTemplate_FullWithoutUsers(t *testing.T) {
+	_, err := GenerateTemplate(TemplateFull, []string{"dev"}, []string{})
+	if err == nil {
+		t.Error("Expected error for full template without users")
+	}
+	if !strings.Contains(err.Error(), "at least one user") {
+		t.Errorf("Expected 'at least one user' error, got: %v", err)
+	}
+}
