@@ -32,6 +32,29 @@ var Suggestions = map[string]string{
 	ErrCodeConfigInvalidRegion:   "Invalid AWS region specified. Use a valid region code like us-east-1.",
 	ErrCodeConfigProfileNotFound: "AWS profile not found in ~/.aws/config. " +
 		"List available profiles with: aws configure list-profiles",
+
+	// SSO error suggestions
+	ErrCodeSSOExpiredToken: "Your SSO session has expired. " +
+		"Run: aws sso login --profile <profile-name>",
+	ErrCodeSSONoCredentials: "No cached SSO credentials found. " +
+		"Run: aws sso login --profile <profile-name> to authenticate",
+	ErrCodeSSOInvalidToken: "Your SSO token was rejected by AWS. " +
+		"Run: aws sso login --profile <profile-name> to get a fresh token",
+	ErrCodeSSONetworkError: "Cannot reach the AWS SSO service. " +
+		"Check your network connection and try again. " +
+		"If behind a VPN or proxy, ensure it allows access to *.awsapps.com and *.sso.*.amazonaws.com",
+	ErrCodeSSOLoginFailed: "SSO login flow failed. " +
+		"Verify your SSO start URL and region in ~/.aws/config, then retry: aws sso login --profile <profile-name>",
+	ErrCodeSSOLoginTimeout: "SSO login timed out waiting for browser authorization. " +
+		"Run: aws sso login --profile <profile-name> and complete the browser prompt within the timeout window",
+
+	// STS error suggestions
+	ErrCodeSTSError: "STS operation failed. " +
+		"Verify your AWS credentials are valid and not expired. " +
+		"Run: aws sts get-caller-identity to check",
+	ErrCodeSTSAccessDenied: "STS access denied. " +
+		"Your credentials lack permission for this STS operation. " +
+		"Check your IAM policies include the required sts:AssumeRole or sts:GetCallerIdentity permissions",
 }
 
 // GetSuggestion returns the default suggestion for an error code.

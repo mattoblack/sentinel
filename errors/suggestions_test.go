@@ -21,6 +21,14 @@ func TestGetSuggestion(t *testing.T) {
 		{ErrCodePolicyDenied, "denied"},
 		{ErrCodeConfigMissingCredentials, "credentials"},
 		{ErrCodeConfigProfileNotFound, "~/.aws/config"},
+		{ErrCodeSSOExpiredToken, "aws sso login"},
+		{ErrCodeSSONoCredentials, "aws sso login"},
+		{ErrCodeSSOInvalidToken, "aws sso login"},
+		{ErrCodeSSONetworkError, "network"},
+		{ErrCodeSSOLoginFailed, "login"},
+		{ErrCodeSSOLoginTimeout, "timed out"},
+		{ErrCodeSTSError, "credentials"},
+		{ErrCodeSTSAccessDenied, "sts"},
 	}
 
 	for _, tt := range tests {
@@ -497,6 +505,14 @@ func TestAllErrorCodesHaveSuggestions(t *testing.T) {
 		ErrCodeConfigMissingCredentials,
 		ErrCodeConfigInvalidRegion,
 		ErrCodeConfigProfileNotFound,
+		ErrCodeSSOExpiredToken,
+		ErrCodeSSONoCredentials,
+		ErrCodeSSOInvalidToken,
+		ErrCodeSSONetworkError,
+		ErrCodeSSOLoginFailed,
+		ErrCodeSSOLoginTimeout,
+		ErrCodeSTSError,
+		ErrCodeSTSAccessDenied,
 	}
 
 	for _, code := range codes {
