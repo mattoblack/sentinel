@@ -17,33 +17,59 @@ type SCPTemplateCommandInput struct {
 	Stderr     *os.File
 }
 
-// ConfigureSCPTemplateCommand sets up the scp template command.
-func ConfigureSCPTemplateCommand(app *kingpin.Application, s *Sentinel) {
-	input := SCPTemplateCommandInput{}
-
-	// Create scp command group
+// ConfigureSCPCommands sets up the scp command group with template and discover subcommands.
+func ConfigureSCPCommands(app *kingpin.Application, s *Sentinel) {
+	// Create scp command group (shared between template and discover)
 	scpCmd := app.Command("scp", "Service Control Policy operations")
 
-	// Create template subcommand
-	cmd := scpCmd.Command("template", "Output Sentinel SCP policy template for manual deployment")
+	// =========================================================================
+	// Template subcommand
+	// =========================================================================
+	templateInput := SCPTemplateCommandInput{}
+	templateCmd := scpCmd.Command("template", "Output Sentinel SCP policy template for manual deployment")
 
-	cmd.Flag("format", "Output format: json, yaml, terraform, cloudformation").
+	templateCmd.Flag("format", "Output format: json, yaml, terraform, cloudformation").
 		Default("json").
-		EnumVar(&input.Format, "json", "yaml", "terraform", "cloudformation")
+		EnumVar(&templateInput.Format, "json", "yaml", "terraform", "cloudformation")
 
-	cmd.Flag("output", "Output file (default: stdout)").
+	templateCmd.Flag("output", "Output file (default: stdout)").
 		Short('o').
-		StringVar(&input.OutputFile)
+		StringVar(&templateInput.OutputFile)
 
-	cmd.Action(func(c *kingpin.ParseContext) error {
-		exitCode := SCPTemplateCommand(context.Background(), input)
+	templateCmd.Action(func(c *kingpin.ParseContext) error {
+		exitCode := SCPTemplateCommand(context.Background(), templateInput)
 		if exitCode != 0 {
 			os.Exit(exitCode)
 		}
 		return nil
 	})
 
-	// Hidden deploy command that shows deprecation error
+	// =========================================================================
+	// Discover subcommand
+	// =========================================================================
+	discoverInput := SCPDiscoverCommandInput{}
+	discoverCmd := scpCmd.Command("discover", "Scan AWS environment for SCP console access enforcement status")
+
+	discoverCmd.Flag("region", "AWS region for API operations").
+		StringVar(&discoverInput.Region)
+
+	discoverCmd.Flag("aws-profile", "AWS profile for credentials").
+		StringVar(&discoverInput.AWSProfile)
+
+	discoverCmd.Flag("json", "Output in JSON format").
+		BoolVar(&discoverInput.JSONOutput)
+
+	discoverCmd.Action(func(c *kingpin.ParseContext) error {
+		exitCode := SCPDiscoverCommand(context.Background(), discoverInput)
+		if exitCode != 0 {
+			os.Exit(exitCode)
+		}
+		return nil
+	})
+
+	// =========================================================================
+	// Hidden deploy command (deprecated)
+	// =========================================================================
 	deployCmd := scpCmd.Command("deploy", "DEPRECATED: Use 'scp template' instead").Hidden()
 	deployCmd.Action(func(c *kingpin.ParseContext) error {
 		fmt.Fprintln(os.Stderr, "Error: The 'sentinel scp deploy' command has been removed for security reasons (SCP-T-01).")

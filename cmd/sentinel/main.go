@@ -71,5 +71,8 @@ func main() {
 	// Policy commands
 	cli.ConfigurePolicyCommand(app, s)
 
+	// SCP commands (template, discover)
+	cli.ConfigureSCPCommands(app, s)
+
 	kingpin.MustParse(app.Parse(os.Args[1:]))
 }
