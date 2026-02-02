@@ -70,6 +70,14 @@ type Rule struct {
 	// SessionTable specifies the DynamoDB table name for session tracking when
 	// using require_server_session effect. If empty, uses the --session-table CLI flag.
 	SessionTable string `yaml:"session_table,omitempty" json:"session_table,omitempty"`
+	// ConsoleAccess indicates whether this rule permits AWS Console access for the role.
+	// When true, the role associated with matching profiles may be accessed via AWS Console.
+	// When false or omitted, only programmatic access (CLI/SDK via Sentinel) is permitted.
+	// Used by SCP generation (Phase 170+) to determine which roles need console access blocking.
+	ConsoleAccess bool `yaml:"console_access,omitempty" json:"console_access,omitempty"`
+	// ConsoleAccessJustification documents the business reason for allowing console access.
+	// Required when ConsoleAccess is true. Must be between 10 and 500 characters.
+	ConsoleAccessJustification string `yaml:"console_access_justification,omitempty" json:"console_access_justification,omitempty"`
 }
 
 // Effect is the outcome of a matched rule.

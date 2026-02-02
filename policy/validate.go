@@ -4,11 +4,17 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"strings"
 	"time"
 )
 
 // hourFormatRegex matches HH:MM format (24-hour, two digits each)
 var hourFormatRegex = regexp.MustCompile(`^([01][0-9]|2[0-3]):([0-5][0-9])$`)
+
+const (
+	minJustificationLength = 10
+	maxJustificationLength = 500
+)
 
 // Validate checks if the Policy is semantically correct.
 // It verifies version is present and valid, at least one rule exists,
@@ -45,6 +51,19 @@ func (r *Rule) validate(index int) error {
 
 	if err := r.Conditions.validate(r.Name); err != nil {
 		return err
+	}
+
+	if r.ConsoleAccess {
+		if r.ConsoleAccessJustification == "" {
+			return fmt.Errorf("rule '%s' has console_access: true but missing console_access_justification", r.Name)
+		}
+		justLen := len(strings.TrimSpace(r.ConsoleAccessJustification))
+		if justLen < minJustificationLength {
+			return fmt.Errorf("rule '%s' console_access_justification must be at least %d characters (got %d)", r.Name, minJustificationLength, justLen)
+		}
+		if justLen > maxJustificationLength {
+			return fmt.Errorf("rule '%s' console_access_justification must be at most %d characters (got %d)", r.Name, maxJustificationLength, justLen)
+		}
 	}
 
 	return nil
