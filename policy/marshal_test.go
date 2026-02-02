@@ -168,3 +168,58 @@ func TestMarshalPolicy_EmptyPolicy(t *testing.T) {
 		t.Error("YAML output missing 'version:' field for empty policy")
 	}
 }
+
+func TestMarshalPolicy_ConsoleAccess_RoundTrip(t *testing.T) {
+	original := &Policy{
+		Version: Version("1"),
+		Rules: []Rule{
+			{
+				Name:                       "console-rule",
+				Effect:                     EffectAllow,
+				Conditions:                 Condition{Profiles: []string{"prod"}},
+				ConsoleAccess:              true,
+				ConsoleAccessJustification: "Operations team needs console for monitoring dashboards",
+			},
+			{
+				Name:       "cli-only-rule",
+				Effect:     EffectAllow,
+				Conditions: Condition{Profiles: []string{"dev"}},
+			},
+		},
+	}
+
+	data, err := MarshalPolicy(original)
+	if err != nil {
+		t.Fatalf("MarshalPolicy failed: %v", err)
+	}
+
+	// Verify YAML contains the new fields
+	yamlStr := string(data)
+	if !strings.Contains(yamlStr, "console_access: true") {
+		t.Error("YAML output missing 'console_access: true'")
+	}
+	if !strings.Contains(yamlStr, "console_access_justification:") {
+		t.Error("YAML output missing 'console_access_justification'")
+	}
+
+	// Parse back and verify round-trip
+	parsed, err := ParsePolicy(data)
+	if err != nil {
+		t.Fatalf("ParsePolicy failed: %v", err)
+	}
+
+	if !parsed.Rules[0].ConsoleAccess {
+		t.Error("Round-trip lost ConsoleAccess=true")
+	}
+	if parsed.Rules[0].ConsoleAccessJustification != original.Rules[0].ConsoleAccessJustification {
+		t.Errorf("Round-trip lost justification: got %q, want %q",
+			parsed.Rules[0].ConsoleAccessJustification,
+			original.Rules[0].ConsoleAccessJustification)
+	}
+	if parsed.Rules[1].ConsoleAccess {
+		t.Error("Round-trip changed ConsoleAccess from false to true")
+	}
+	if parsed.Rules[1].ConsoleAccessJustification != "" {
+		t.Errorf("Round-trip added justification to rule without console access: got %q", parsed.Rules[1].ConsoleAccessJustification)
+	}
+}

@@ -75,6 +75,36 @@ rules:
 `,
 			wantErr: "version",
 		},
+		{
+			name: "policy with console access fields",
+			input: `
+version: "1"
+rules:
+  - name: "console-enabled"
+    effect: allow
+    conditions:
+      profiles:
+        - prod
+    console_access: true
+    console_access_justification: "Operations team needs console for monitoring"
+`,
+			wantVersion: "1",
+			wantRules:   1,
+		},
+		{
+			name: "policy without console access fields backward compat",
+			input: `
+version: "1"
+rules:
+  - name: "legacy-rule"
+    effect: allow
+    conditions:
+      profiles:
+        - dev
+`,
+			wantVersion: "1",
+			wantRules:   1,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -135,5 +165,48 @@ rules:
 
 	if policy.Rules[0].Name != "test-rule" {
 		t.Errorf("got rule name %q, want %q", policy.Rules[0].Name, "test-rule")
+	}
+}
+
+func TestParsePolicy_ConsoleAccessFields(t *testing.T) {
+	input := `
+version: "1"
+rules:
+  - name: "with-console"
+    effect: allow
+    conditions:
+      profiles:
+        - prod
+    console_access: true
+    console_access_justification: "Operations team needs console for CloudWatch dashboards"
+  - name: "without-console"
+    effect: allow
+    conditions:
+      profiles:
+        - dev
+`
+	policy, err := ParsePolicy([]byte(input))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if len(policy.Rules) != 2 {
+		t.Fatalf("got %d rules, want 2", len(policy.Rules))
+	}
+
+	// First rule: console access enabled
+	if !policy.Rules[0].ConsoleAccess {
+		t.Error("Rule[0].ConsoleAccess should be true")
+	}
+	if policy.Rules[0].ConsoleAccessJustification != "Operations team needs console for CloudWatch dashboards" {
+		t.Errorf("Rule[0].ConsoleAccessJustification = %q, want full justification string", policy.Rules[0].ConsoleAccessJustification)
+	}
+
+	// Second rule: console access not specified (defaults to false)
+	if policy.Rules[1].ConsoleAccess {
+		t.Error("Rule[1].ConsoleAccess should be false (default)")
+	}
+	if policy.Rules[1].ConsoleAccessJustification != "" {
+		t.Errorf("Rule[1].ConsoleAccessJustification = %q, want empty string", policy.Rules[1].ConsoleAccessJustification)
 	}
 }

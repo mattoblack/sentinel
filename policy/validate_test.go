@@ -184,6 +184,114 @@ func TestPolicyValidate(t *testing.T) {
 			},
 			wantErr: "invalid timezone",
 		},
+		{
+			name: "valid policy with console access and justification",
+			policy: Policy{
+				Version: "1",
+				Rules: []Rule{{
+					Name:                       "console-rule",
+					Effect:                     EffectAllow,
+					Conditions:                 Condition{Profiles: []string{"prod"}},
+					ConsoleAccess:              true,
+					ConsoleAccessJustification: "Operations team needs console for CloudWatch dashboards",
+				}},
+			},
+			wantErr: "",
+		},
+		{
+			name: "console access true without justification",
+			policy: Policy{
+				Version: "1",
+				Rules: []Rule{{
+					Name:          "missing-justification",
+					Effect:        EffectAllow,
+					Conditions:    Condition{Profiles: []string{"prod"}},
+					ConsoleAccess: true,
+				}},
+			},
+			wantErr: "missing console_access_justification",
+		},
+		{
+			name: "console access true with short justification",
+			policy: Policy{
+				Version: "1",
+				Rules: []Rule{{
+					Name:                       "short-justification",
+					Effect:                     EffectAllow,
+					Conditions:                 Condition{Profiles: []string{"prod"}},
+					ConsoleAccess:              true,
+					ConsoleAccessJustification: "short",
+				}},
+			},
+			wantErr: "at least 10 characters",
+		},
+		{
+			name: "console access true with too long justification",
+			policy: Policy{
+				Version: "1",
+				Rules: []Rule{{
+					Name:                       "long-justification",
+					Effect:                     EffectAllow,
+					Conditions:                 Condition{Profiles: []string{"prod"}},
+					ConsoleAccess:              true,
+					ConsoleAccessJustification: strings.Repeat("a", 501),
+				}},
+			},
+			wantErr: "at most 500 characters",
+		},
+		{
+			name: "console access false without justification is valid",
+			policy: Policy{
+				Version: "1",
+				Rules: []Rule{{
+					Name:       "no-console",
+					Effect:     EffectAllow,
+					Conditions: Condition{Profiles: []string{"prod"}},
+				}},
+			},
+			wantErr: "",
+		},
+		{
+			name: "console access true with whitespace-only justification",
+			policy: Policy{
+				Version: "1",
+				Rules: []Rule{{
+					Name:                       "whitespace-justification",
+					Effect:                     EffectAllow,
+					Conditions:                 Condition{Profiles: []string{"prod"}},
+					ConsoleAccess:              true,
+					ConsoleAccessJustification: "         ",
+				}},
+			},
+			wantErr: "at least 10 characters",
+		},
+		{
+			name: "console access true with exactly minimum length justification",
+			policy: Policy{
+				Version: "1",
+				Rules: []Rule{{
+					Name:                       "min-justification",
+					Effect:                     EffectAllow,
+					Conditions:                 Condition{Profiles: []string{"prod"}},
+					ConsoleAccess:              true,
+					ConsoleAccessJustification: "0123456789",
+				}},
+			},
+			wantErr: "",
+		},
+		{
+			name: "existing policy without console fields still valid",
+			policy: Policy{
+				Version: "1",
+				Rules: []Rule{{
+					Name:       "legacy-rule",
+					Effect:     EffectAllow,
+					Conditions: Condition{Profiles: []string{"dev"}},
+					Reason:     "legacy access",
+				}},
+			},
+			wantErr: "",
+		},
 	}
 
 	for _, tc := range testCases {
