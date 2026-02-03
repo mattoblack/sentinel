@@ -33,8 +33,10 @@ func (m *mockDiscoverIAMClient) ListRoles(ctx context.Context, params *iam.ListR
 }
 
 type mockDiscoverOrgsClient struct {
-	ListPoliciesFunc   func(ctx context.Context, params *organizations.ListPoliciesInput, optFns ...func(*organizations.Options)) (*organizations.ListPoliciesOutput, error)
-	DescribePolicyFunc func(ctx context.Context, params *organizations.DescribePolicyInput, optFns ...func(*organizations.Options)) (*organizations.DescribePolicyOutput, error)
+	ListPoliciesFunc         func(ctx context.Context, params *organizations.ListPoliciesInput, optFns ...func(*organizations.Options)) (*organizations.ListPoliciesOutput, error)
+	DescribePolicyFunc       func(ctx context.Context, params *organizations.DescribePolicyInput, optFns ...func(*organizations.Options)) (*organizations.DescribePolicyOutput, error)
+	DescribeOrganizationFunc func(ctx context.Context, params *organizations.DescribeOrganizationInput, optFns ...func(*organizations.Options)) (*organizations.DescribeOrganizationOutput, error)
+	ListTargetsForPolicyFunc func(ctx context.Context, params *organizations.ListTargetsForPolicyInput, optFns ...func(*organizations.Options)) (*organizations.ListTargetsForPolicyOutput, error)
 }
 
 func (m *mockDiscoverOrgsClient) ListPolicies(ctx context.Context, params *organizations.ListPoliciesInput, optFns ...func(*organizations.Options)) (*organizations.ListPoliciesOutput, error) {
@@ -49,6 +51,20 @@ func (m *mockDiscoverOrgsClient) DescribePolicy(ctx context.Context, params *org
 		return m.DescribePolicyFunc(ctx, params, optFns...)
 	}
 	return &organizations.DescribePolicyOutput{}, nil
+}
+
+func (m *mockDiscoverOrgsClient) DescribeOrganization(ctx context.Context, params *organizations.DescribeOrganizationInput, optFns ...func(*organizations.Options)) (*organizations.DescribeOrganizationOutput, error) {
+	if m.DescribeOrganizationFunc != nil {
+		return m.DescribeOrganizationFunc(ctx, params, optFns...)
+	}
+	return &organizations.DescribeOrganizationOutput{}, nil
+}
+
+func (m *mockDiscoverOrgsClient) ListTargetsForPolicy(ctx context.Context, params *organizations.ListTargetsForPolicyInput, optFns ...func(*organizations.Options)) (*organizations.ListTargetsForPolicyOutput, error) {
+	if m.ListTargetsForPolicyFunc != nil {
+		return m.ListTargetsForPolicyFunc(ctx, params, optFns...)
+	}
+	return &organizations.ListTargetsForPolicyOutput{}, nil
 }
 
 type mockDiscoverSTSClient struct {
