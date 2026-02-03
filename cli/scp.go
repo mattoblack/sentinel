@@ -90,6 +90,29 @@ func ConfigureSCPCommands(app *kingpin.Application, s *Sentinel) {
 	})
 
 	// =========================================================================
+	// Validate subcommand
+	// =========================================================================
+	validateInput := SCPValidateCommandInput{}
+	validateCmd := scpCmd.Command("validate", "Verify deployed SCP matches expected console-deny enforcement")
+
+	validateCmd.Flag("region", "AWS region for API operations").
+		StringVar(&validateInput.Region)
+
+	validateCmd.Flag("aws-profile", "AWS profile for credentials").
+		StringVar(&validateInput.AWSProfile)
+
+	validateCmd.Flag("json", "Output in JSON format").
+		BoolVar(&validateInput.JSONOutput)
+
+	validateCmd.Action(func(c *kingpin.ParseContext) error {
+		exitCode := SCPValidateCommand(context.Background(), validateInput)
+		if exitCode != 0 {
+			os.Exit(exitCode)
+		}
+		return nil
+	})
+
+	// =========================================================================
 	// Hidden deploy command (deprecated)
 	// =========================================================================
 	deployCmd := scpCmd.Command("deploy", "DEPRECATED: Use 'scp template' instead").Hidden()
