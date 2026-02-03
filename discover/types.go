@@ -30,6 +30,8 @@ type iamAPI interface {
 type organizationsAPI interface {
 	ListPolicies(ctx context.Context, params *organizations.ListPoliciesInput, optFns ...func(*organizations.Options)) (*organizations.ListPoliciesOutput, error)
 	DescribePolicy(ctx context.Context, params *organizations.DescribePolicyInput, optFns ...func(*organizations.Options)) (*organizations.DescribePolicyOutput, error)
+	DescribeOrganization(ctx context.Context, params *organizations.DescribeOrganizationInput, optFns ...func(*organizations.Options)) (*organizations.DescribeOrganizationOutput, error)
+	ListTargetsForPolicy(ctx context.Context, params *organizations.ListTargetsForPolicyInput, optFns ...func(*organizations.Options)) (*organizations.ListTargetsForPolicyOutput, error)
 }
 
 // stsAPI defines STS operations used for account identification.
@@ -81,4 +83,36 @@ type RoleInfo struct {
 	Path string
 	// IsSentinelManaged indicates if the role has Sntl-* prefix
 	IsSentinelManaged bool
+}
+
+// ValidationResult aggregates all findings from SCP validation.
+type ValidationResult struct {
+	AccountID           string
+	IsManagementAccount bool
+	SCPDeployed         bool
+	SCPPolicyID         string
+	SCPPolicyName       string
+	SCPContentMatches   bool
+	BreakGlassExempted  bool
+	AttachmentTargets   []AttachmentTarget
+	RoleResults         []RoleValidationResult
+	Findings            []deploy.DeploymentFinding
+	ValidationPassed    bool
+}
+
+// AttachmentTarget represents an SCP attachment target.
+type AttachmentTarget struct {
+	ID   string
+	Name string
+	Type string // ROOT, ORGANIZATIONAL_UNIT, ACCOUNT
+	ARN  string
+}
+
+// RoleValidationResult represents the validation status of a single role.
+type RoleValidationResult struct {
+	RoleName string
+	RoleARN  string
+	Status   string           // PROTECTED, NOT_PROTECTED, EXEMPTED, UNCERTAIN, NOT_COVERED
+	Severity deploy.RiskLevel
+	Message  string
 }

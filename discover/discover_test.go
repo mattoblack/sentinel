@@ -49,10 +49,14 @@ func (m *mockIAMClient) ListRoles(ctx context.Context, params *iam.ListRolesInpu
 // ============================================================================
 
 type mockOrganizationsClient struct {
-	listPoliciesOutput    *organizations.ListPoliciesOutput
-	listPoliciesError     error
-	describePolicyOutputs map[string]*organizations.DescribePolicyOutput
-	describePolicyError   error
+	listPoliciesOutput       *organizations.ListPoliciesOutput
+	listPoliciesError        error
+	describePolicyOutputs    map[string]*organizations.DescribePolicyOutput
+	describePolicyError      error
+	describeOrganizationOut  *organizations.DescribeOrganizationOutput
+	describeOrganizationErr  error
+	listTargetsForPolicyOut  *organizations.ListTargetsForPolicyOutput
+	listTargetsForPolicyErr  error
 }
 
 func (m *mockOrganizationsClient) ListPolicies(ctx context.Context, params *organizations.ListPoliciesInput, optFns ...func(*organizations.Options)) (*organizations.ListPoliciesOutput, error) {
@@ -72,6 +76,26 @@ func (m *mockOrganizationsClient) DescribePolicy(ctx context.Context, params *or
 		}
 	}
 	return &organizations.DescribePolicyOutput{}, nil
+}
+
+func (m *mockOrganizationsClient) DescribeOrganization(ctx context.Context, params *organizations.DescribeOrganizationInput, optFns ...func(*organizations.Options)) (*organizations.DescribeOrganizationOutput, error) {
+	if m.describeOrganizationErr != nil {
+		return nil, m.describeOrganizationErr
+	}
+	if m.describeOrganizationOut != nil {
+		return m.describeOrganizationOut, nil
+	}
+	return &organizations.DescribeOrganizationOutput{}, nil
+}
+
+func (m *mockOrganizationsClient) ListTargetsForPolicy(ctx context.Context, params *organizations.ListTargetsForPolicyInput, optFns ...func(*organizations.Options)) (*organizations.ListTargetsForPolicyOutput, error) {
+	if m.listTargetsForPolicyErr != nil {
+		return nil, m.listTargetsForPolicyErr
+	}
+	if m.listTargetsForPolicyOut != nil {
+		return m.listTargetsForPolicyOut, nil
+	}
+	return &organizations.ListTargetsForPolicyOutput{}, nil
 }
 
 // ============================================================================

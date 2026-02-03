@@ -24,6 +24,8 @@ const (
 	RiskLevelLow RiskLevel = "LOW"
 	// RiskLevelUnknown indicates the check could not be performed (e.g., access denied).
 	RiskLevelUnknown RiskLevel = "UNKNOWN"
+	// RiskLevelInfo indicates a check passed or informational status.
+	RiskLevelInfo RiskLevel = "INFO"
 )
 
 // DeploymentFinding represents a single security issue found during deployment audit.
