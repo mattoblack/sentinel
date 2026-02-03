@@ -12,6 +12,7 @@ import (
 	orgstypes "github.com/aws/aws-sdk-go-v2/service/organizations/types"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
 	"github.com/byteness/aws-vault/v7/deploy"
+	"github.com/byteness/aws-vault/v7/scpgen"
 )
 
 // ============================================================================
@@ -357,7 +358,12 @@ func TestVerifyConsoleDenySCP(t *testing.T) {
 								"Statement": [{
 									"Effect": "Deny",
 									"Action": "sts:AssumeRole",
-									"Resource": "arn:aws:iam::*:role/Sntl-*"
+									"Resource": "arn:aws:iam::*:role/Sntl-*",
+									"Condition": {
+										"Null": {
+											"sts:SourceIdentity": "true"
+										}
+									}
 								}]
 							}`),
 						},
@@ -420,7 +426,168 @@ func TestVerifyConsoleDenySCP(t *testing.T) {
 }
 
 // ============================================================================
-// Tests: isConsoleDenySCP
+// Tests: isConsoleDenySCP (exact match)
+// ============================================================================
+
+func TestIsConsoleDenySCPExact_MatchesGenerated(t *testing.T) {
+	// Generate canonical SCP
+	output, err := scpgen.Generate(scpgen.GenerateInput{})
+	if err != nil {
+		t.Fatalf("failed to generate SCP: %v", err)
+	}
+
+	// Exact match should return true
+	if !isConsoleDenySCPExact(output.PolicyJSON) {
+		t.Error("expected exact match for generated SCP")
+	}
+}
+
+func TestIsConsoleDenySCPExact_RejectsModified(t *testing.T) {
+	// Generate canonical SCP and modify it
+	output, err := scpgen.Generate(scpgen.GenerateInput{})
+	if err != nil {
+		t.Fatalf("failed to generate SCP: %v", err)
+	}
+
+	// Modify the Sid
+	modifiedSCP := `{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ModifiedSid",
+      "Effect": "Deny",
+      "Action": "sts:AssumeRole",
+      "Resource": [
+        "arn:aws:iam::*:role/Sntl-*",
+        "arn:aws:iam::*:role/sntl-*",
+        "arn:aws:iam::*:role/SNTL-*"
+      ],
+      "Condition": {
+        "Null": {
+          "sts:SourceIdentity": "true"
+        },
+        "ArnNotLike": {
+          "aws:PrincipalArn": [
+            "arn:aws:iam::*:role/BreakGlass-*"
+          ]
+        }
+      }
+    }
+  ]
+}`
+
+	// Exact match should fail
+	if isConsoleDenySCPExact(modifiedSCP) {
+		t.Error("expected exact match to reject modified SCP")
+	}
+
+	_ = output // Suppress unused warning
+}
+
+func TestIsConsoleDenySCPExact_RejectsSourceIdentitySCP(t *testing.T) {
+	// The old SourceIdentity SCP (deploy.SentinelSCPPolicy) should NOT match exact
+	oldSCP := deploy.SentinelSCPPolicy
+
+	if isConsoleDenySCPExact(oldSCP) {
+		t.Error("expected exact match to reject old SourceIdentity SCP format")
+	}
+}
+
+// ============================================================================
+// Tests: isConsoleDenySCP (heuristic match)
+// ============================================================================
+
+func TestIsConsoleDenySCPHeuristic_MatchesModified(t *testing.T) {
+	// Modified SCP with Deny + Sntl-* + SourceIdentity should pass heuristic
+	modifiedSCP := `{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "CustomConsoleDeny",
+      "Effect": "Deny",
+      "Action": "sts:AssumeRole",
+      "Resource": [
+        "arn:aws:iam::*:role/Sntl-*"
+      ],
+      "Condition": {
+        "Null": {
+          "sts:SourceIdentity": "true"
+        }
+      }
+    }
+  ]
+}`
+
+	if !isConsoleDenySCPHeuristic(modifiedSCP) {
+		t.Error("expected heuristic to match modified SCP with Deny + Sntl-* + SourceIdentity")
+	}
+}
+
+func TestIsConsoleDenySCPHeuristic_RejectsNonSentinel(t *testing.T) {
+	// The old SourceIdentity SCP targets Resource:"*" with no Sntl-* pattern
+	oldSCP := deploy.SentinelSCPPolicy
+
+	// Should NOT match heuristic (has SourceIdentity and Deny but no Sntl-* pattern)
+	if isConsoleDenySCPHeuristic(oldSCP) {
+		t.Error("expected heuristic to reject SCP without Sntl-* pattern")
+	}
+}
+
+func TestIsConsoleDenySCPHeuristic_RequiresAllElements(t *testing.T) {
+	tests := []struct {
+		name     string
+		content  string
+		expected bool
+	}{
+		{
+			name: "has all elements",
+			content: `{
+				"Effect": "Deny",
+				"Resource": "arn:aws:iam::*:role/Sntl-*",
+				"Condition": {"Null": {"sts:SourceIdentity": "true"}}
+			}`,
+			expected: true,
+		},
+		{
+			name: "missing Deny",
+			content: `{
+				"Effect": "Allow",
+				"Resource": "arn:aws:iam::*:role/Sntl-*",
+				"Condition": {"Null": {"sts:SourceIdentity": "true"}}
+			}`,
+			expected: false,
+		},
+		{
+			name: "missing Sntl pattern",
+			content: `{
+				"Effect": "Deny",
+				"Resource": "arn:aws:iam::*:role/*",
+				"Condition": {"Null": {"sts:SourceIdentity": "true"}}
+			}`,
+			expected: false,
+		},
+		{
+			name: "missing SourceIdentity",
+			content: `{
+				"Effect": "Deny",
+				"Resource": "arn:aws:iam::*:role/Sntl-*"
+			}`,
+			expected: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := isConsoleDenySCPHeuristic(tt.content)
+			if result != tt.expected {
+				t.Errorf("isConsoleDenySCPHeuristic() = %v, want %v", result, tt.expected)
+			}
+		})
+	}
+}
+
+// ============================================================================
+// Tests: isConsoleDenySCP (backward compatibility wrapper)
 // ============================================================================
 
 func TestIsConsoleDenySCP(t *testing.T) {
@@ -430,13 +597,22 @@ func TestIsConsoleDenySCP(t *testing.T) {
 		expected bool
 	}{
 		{
-			name: "valid console-deny SCP",
+			name: "valid console-deny SCP (exact)",
+			content: func() string {
+				output, _ := scpgen.Generate(scpgen.GenerateInput{})
+				return output.PolicyJSON
+			}(),
+			expected: true,
+		},
+		{
+			name: "valid console-deny SCP (heuristic)",
 			content: `{
 				"Version": "2012-10-17",
 				"Statement": [{
 					"Effect": "Deny",
 					"Action": "sts:AssumeRole",
-					"Resource": "arn:aws:iam::*:role/Sntl-*"
+					"Resource": "arn:aws:iam::*:role/Sntl-*",
+					"Condition": {"Null": {"sts:SourceIdentity": "true"}}
 				}]
 			}`,
 			expected: true,

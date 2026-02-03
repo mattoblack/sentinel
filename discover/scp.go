@@ -9,6 +9,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/organizations"
 	"github.com/byteness/aws-vault/v7/deploy"
+	"github.com/byteness/aws-vault/v7/scpgen"
 )
 
 // SCPVerifier verifies console-deny SCP deployment and content.
@@ -77,15 +78,23 @@ func (v *SCPVerifier) VerifyConsoleDenySCP(ctx context.Context) (*SCPDeploymentS
 			continue // Skip policies we can't read
 		}
 
-		if isConsoleDenySCP(content) {
+		// Try exact match against canonical SCP format (Phase 170)
+		if isConsoleDenySCPExact(content) {
 			status.Deployed = true
 			status.PolicyID = policyID
 			status.PolicyName = policyName
 			status.HasConsoleDeny = true
-
-			// For now, we'll do a simple heuristic check for console-deny content
-			// Phase 170 will define the exact expected policy format
 			status.ContentMatches = true
+			break
+		}
+
+		// Fallback to heuristic match (for modified deployments)
+		if isConsoleDenySCPHeuristic(content) {
+			status.Deployed = true
+			status.PolicyID = policyID
+			status.PolicyName = policyName
+			status.HasConsoleDeny = true
+			status.ContentMatches = false // Heuristic match only
 			break
 		}
 	}
@@ -157,17 +166,37 @@ func (v *SCPVerifier) getPolicyContent(ctx context.Context, policyID string) (st
 	return "", nil
 }
 
-// isConsoleDenySCP checks if an SCP contains console-deny logic for Sntl-* roles.
-// This is a heuristic check - looks for both Deny effect and role name pattern.
-func isConsoleDenySCP(content string) bool {
+// isConsoleDenySCPExact checks if content matches the canonical generated SCP.
+// This checks against the exact Phase 170 console-deny SCP format.
+func isConsoleDenySCPExact(content string) bool {
+	output, err := scpgen.Generate(scpgen.GenerateInput{})
+	if err != nil {
+		return false
+	}
+	return comparePolicyContent(content, output.PolicyJSON)
+}
+
+// isConsoleDenySCPHeuristic checks if content looks like a console-deny SCP.
+// This is a fallback for modified deployments that still enforce console deny.
+func isConsoleDenySCPHeuristic(content string) bool {
 	// Must contain a Deny effect
 	hasDeny := strings.Contains(content, `"Effect": "Deny"`) || strings.Contains(content, `"Effect":"Deny"`)
 
-	// Must reference Sntl-* role pattern (typically via aws:PrincipalArn or similar)
+	// Must reference Sntl-* role pattern
 	hasSntlPattern := strings.Contains(content, "Sntl-") ||
 		strings.Contains(content, "arn:aws:iam::*:role/Sntl-")
 
-	return hasDeny && hasSntlPattern
+	// Must reference SourceIdentity (the blocking mechanism)
+	hasSourceIdentity := strings.Contains(content, "sts:SourceIdentity")
+
+	return hasDeny && hasSntlPattern && hasSourceIdentity
+}
+
+// isConsoleDenySCP checks if an SCP contains console-deny logic for Sntl-* roles.
+// Returns true if either exact or heuristic match succeeds.
+// Kept for backward compatibility with existing callers.
+func isConsoleDenySCP(content string) bool {
+	return isConsoleDenySCPExact(content) || isConsoleDenySCPHeuristic(content)
 }
 
 // isAccessDenied checks if an error indicates access was denied.
