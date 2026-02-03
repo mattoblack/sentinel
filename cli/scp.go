@@ -68,6 +68,28 @@ func ConfigureSCPCommands(app *kingpin.Application, s *Sentinel) {
 	})
 
 	// =========================================================================
+	// Generate subcommand
+	// =========================================================================
+	generateInput := SCPGenerateCommandInput{}
+	generateCmd := scpCmd.Command("generate", "Generate console-deny SCP for Sentinel-managed roles")
+
+	generateCmd.Flag("tvm-role-name", "TVM Lambda execution role name").
+		Default("SentinelTvmLambdaRole").
+		StringVar(&generateInput.TVMLambdaRoleName)
+
+	generateCmd.Flag("output", "Output file (default: stdout)").
+		Short('o').
+		StringVar(&generateInput.OutputFile)
+
+	generateCmd.Action(func(c *kingpin.ParseContext) error {
+		exitCode := SCPGenerateCommand(context.Background(), generateInput)
+		if exitCode != 0 {
+			os.Exit(exitCode)
+		}
+		return nil
+	})
+
+	// =========================================================================
 	// Hidden deploy command (deprecated)
 	// =========================================================================
 	deployCmd := scpCmd.Command("deploy", "DEPRECATED: Use 'scp template' instead").Hidden()
