@@ -124,6 +124,29 @@ func ConfigureSCPCommands(app *kingpin.Application, s *Sentinel) {
 	})
 
 	// =========================================================================
+	// Status subcommand
+	// =========================================================================
+	statusInput := SCPStatusCommandInput{}
+	statusCmd := scpCmd.Command("status", "Show current SCP deployment state and enforcement status")
+
+	statusCmd.Flag("region", "AWS region for API operations").
+		StringVar(&statusInput.Region)
+
+	statusCmd.Flag("aws-profile", "AWS profile for credentials").
+		StringVar(&statusInput.AWSProfile)
+
+	statusCmd.Flag("json", "Output in JSON format").
+		BoolVar(&statusInput.JSONOutput)
+
+	statusCmd.Action(func(c *kingpin.ParseContext) error {
+		exitCode := SCPStatusCommand(context.Background(), statusInput)
+		if exitCode != 0 {
+			os.Exit(exitCode)
+		}
+		return nil
+	})
+
+	// =========================================================================
 	// Hidden deploy command (deprecated)
 	// =========================================================================
 	deployCmd := scpCmd.Command("deploy", "DEPRECATED: Use 'scp template' instead").Hidden()
