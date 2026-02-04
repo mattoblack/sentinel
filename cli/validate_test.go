@@ -657,3 +657,111 @@ func TestSCPValidateCommand_JSONOutput_BreakGlassNotExempted(t *testing.T) {
 		t.Error("Expected at least one HIGH finding for missing BreakGlass exemption")
 	}
 }
+
+// ============================================================================
+// Test: Skip Warning Flag
+// ============================================================================
+
+func TestSCPValidateCommand_SkipWarningFlag(t *testing.T) {
+	// Generate canonical SCP content
+	scpOutput, err := scpgen.Generate(scpgen.GenerateInput{TVMLambdaRoleName: "SentinelTvmLambdaRole"})
+	if err != nil {
+		t.Fatalf("Failed to generate SCP: %v", err)
+	}
+	scpContent := scpOutput.PolicyJSON
+
+	iamClient := &mockValidateIAMClient{
+		ListRolesFunc: func(ctx context.Context, params *iam.ListRolesInput, optFns ...func(*iam.Options)) (*iam.ListRolesOutput, error) {
+			return &iam.ListRolesOutput{
+				Roles: []iamtypes.Role{
+					{
+						RoleName: aws.String("Sntl-Admin"),
+						Arn:      aws.String("arn:aws:iam::123456789012:role/Sntl-Admin"),
+						Path:     aws.String("/"),
+					},
+					{
+						RoleName: aws.String("BreakGlass-Emergency"),
+						Arn:      aws.String("arn:aws:iam::123456789012:role/BreakGlass-Emergency"),
+						Path:     aws.String("/"),
+					},
+				},
+			}, nil
+		},
+	}
+
+	orgsClient := &mockValidateOrgsClient{
+		ListPoliciesFunc: func(ctx context.Context, params *organizations.ListPoliciesInput, optFns ...func(*organizations.Options)) (*organizations.ListPoliciesOutput, error) {
+			return &organizations.ListPoliciesOutput{
+				Policies: []orgtypes.PolicySummary{
+					{
+						Id:   aws.String("p-12345678"),
+						Name: aws.String("SentinelConsoleDeny"),
+						Type: "SERVICE_CONTROL_POLICY",
+					},
+				},
+			}, nil
+		},
+		DescribePolicyFunc: func(ctx context.Context, params *organizations.DescribePolicyInput, optFns ...func(*organizations.Options)) (*organizations.DescribePolicyOutput, error) {
+			return &organizations.DescribePolicyOutput{
+				Policy: &orgtypes.Policy{
+					PolicySummary: &orgtypes.PolicySummary{
+						Id:   aws.String("p-12345678"),
+						Name: aws.String("SentinelConsoleDeny"),
+						Type: "SERVICE_CONTROL_POLICY",
+					},
+					Content: aws.String(scpContent),
+				},
+			}, nil
+		},
+		DescribeOrganizationFunc: func(ctx context.Context, params *organizations.DescribeOrganizationInput, optFns ...func(*organizations.Options)) (*organizations.DescribeOrganizationOutput, error) {
+			return &organizations.DescribeOrganizationOutput{
+				Organization: &orgtypes.Organization{
+					MasterAccountId: aws.String("999999999999"), // Different from caller
+				},
+			}, nil
+		},
+		ListTargetsForPolicyFunc: func(ctx context.Context, params *organizations.ListTargetsForPolicyInput, optFns ...func(*organizations.Options)) (*organizations.ListTargetsForPolicyOutput, error) {
+			return &organizations.ListTargetsForPolicyOutput{
+				Targets: []orgtypes.PolicyTargetSummary{
+					{
+						TargetId: aws.String("r-xxxx"),
+						Name:     aws.String("Root"),
+						Type:     "ROOT",
+						Arn:      aws.String("arn:aws:organizations::999999999999:root/o-xxxxxxxxxx/r-xxxx"),
+					},
+				},
+			}, nil
+		},
+	}
+
+	stsClient := &mockValidateSTSClient{
+		GetCallerIdentityFunc: func(ctx context.Context, params *sts.GetCallerIdentityInput, optFns ...func(*sts.Options)) (*sts.GetCallerIdentityOutput, error) {
+			return &sts.GetCallerIdentityOutput{
+				Account: aws.String("123456789012"),
+			}, nil
+		},
+	}
+
+	validator := discover.NewSCPValidatorWithClients(orgsClient, stsClient, iamClient)
+
+	stdout, stderr := createTempFiles(t)
+	defer os.Remove(stdout.Name())
+	defer os.Remove(stderr.Name())
+
+	input := SCPValidateCommandInput{
+		Validator:   validator,
+		SkipWarning: true, // Skip 5-second countdown
+		Stdout:      stdout,
+		Stderr:      stderr,
+	}
+
+	exitCode := SCPValidateCommand(context.Background(), input)
+
+	if exitCode != 0 {
+		t.Errorf("Expected exit code 0, got %d", exitCode)
+	}
+
+	// Verify command completes quickly (no 5-second countdown)
+	// Note: In tests, warnings are auto-skipped because test files aren't TTYs
+	// This test verifies the flag is accepted and doesn't break anything
+}

@@ -81,6 +81,13 @@ func ConfigureSCPCommands(app *kingpin.Application, s *Sentinel) {
 		Short('o').
 		StringVar(&generateInput.OutputFile)
 
+	generateCmd.Flag("force", "Overwrite existing output file").
+		BoolVar(&generateInput.ForceOverwrite)
+
+	generateCmd.Flag("yes", "Skip 5-second safety warning").
+		Short('y').
+		BoolVar(&generateInput.SkipWarning)
+
 	generateCmd.Action(func(c *kingpin.ParseContext) error {
 		exitCode := SCPGenerateCommand(context.Background(), generateInput)
 		if exitCode != 0 {
@@ -103,6 +110,10 @@ func ConfigureSCPCommands(app *kingpin.Application, s *Sentinel) {
 
 	validateCmd.Flag("json", "Output in JSON format").
 		BoolVar(&validateInput.JSONOutput)
+
+	validateCmd.Flag("yes", "Skip 5-second safety warning").
+		Short('y').
+		BoolVar(&validateInput.SkipWarning)
 
 	validateCmd.Action(func(c *kingpin.ParseContext) error {
 		exitCode := SCPValidateCommand(context.Background(), validateInput)

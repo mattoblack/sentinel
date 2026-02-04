@@ -6,17 +6,20 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/byteness/aws-vault/v7/deploy"
 	"github.com/byteness/aws-vault/v7/discover"
+	"golang.org/x/term"
 )
 
 // SCPValidateCommandInput contains the input for the scp validate command.
 type SCPValidateCommandInput struct {
-	Region     string
-	AWSProfile string
-	JSONOutput bool
+	Region      string
+	AWSProfile  string
+	JSONOutput  bool
+	SkipWarning bool
 
 	// Validator is an optional SCPValidator for testing.
 	// If nil, a new SCPValidator will be created using AWS config.
@@ -29,6 +32,43 @@ type SCPValidateCommandInput struct {
 	// Stderr is an optional writer for errors (for testing).
 	// If nil, os.Stderr will be used.
 	Stderr *os.File
+}
+
+// showSCPValidationWarning displays a 5-second countdown safety warning to stderr.
+// It automatically skips the countdown if stderr is not a TTY (piped output).
+// Returns true if the warning was shown, false if skipped.
+func showSCPValidationWarning(stderr *os.File, skipWarning bool) bool {
+	// Skip if --yes flag provided
+	if skipWarning {
+		return false
+	}
+
+	// Skip if stderr is not a TTY (piped/redirected)
+	if stderr == nil {
+		return false
+	}
+	fd := int(stderr.Fd())
+	if !term.IsTerminal(fd) {
+		return false
+	}
+
+	// Show warning header
+	fmt.Fprintln(stderr, "⚠️  WARNING: SCP Validation Check")
+	fmt.Fprintln(stderr, "")
+	fmt.Fprintln(stderr, "This validation checks organization-wide SCP enforcement.")
+	fmt.Fprintln(stderr, "")
+	fmt.Fprintln(stderr, "Ensure you understand the implications before making changes.")
+	fmt.Fprintln(stderr, "Always test SCP changes in staging OUs first.")
+	fmt.Fprintln(stderr, "")
+
+	// 5-second countdown
+	for i := 5; i > 0; i-- {
+		fmt.Fprintf(stderr, "Continuing in %d second(s)... (Ctrl+C to cancel)\n", i)
+		time.Sleep(1 * time.Second)
+	}
+	fmt.Fprintln(stderr, "")
+
+	return true
 }
 
 // SCPValidateCommand executes the scp validate command logic.
@@ -44,6 +84,9 @@ func SCPValidateCommand(ctx context.Context, input SCPValidateCommandInput) int 
 	if stderr == nil {
 		stderr = os.Stderr
 	}
+
+	// Show 5-second safety warning (auto-skipped if piped or --yes)
+	showSCPValidationWarning(stderr, input.SkipWarning)
 
 	// Load AWS config if needed
 	var validator *discover.SCPValidator
