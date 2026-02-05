@@ -26,7 +26,6 @@ Sentinel contains 30+ packages organized by domain. Understanding these grouping
 | Package | Purpose | Key Types |
 |---------|---------|-----------|
 | `vault/` | AWS credential providers, keyring wrappers, config parsing | `TempCredentialsCreator`, `*Provider` implementations |
-| `server/` | EC2/ECS metadata emulation, HTTP credential servers | `EC2Server`, `ECSServer` |
 | `sentinel/` | Policy-aware SentinelServer for credential vending | `SentinelServer`, `SentinelProvider` |
 | `lambda/` | Lambda TVM handler for server-side vending | `Handler`, `TVMConfig` |
 | `sso/` | AWS SSO/IAM Identity Center integration | SSO login flow, token refresh |
@@ -159,13 +158,11 @@ sentinel exec staging --server --session-table sentinel-sessions -- bash
 +-----------------------+
            |
            v
-+-----------------------+
-| server/SentinelServer |
-| Listen on socket/port |
-| Set AWS_CONTAINER_... |
-+-----------------------+
-           |
-           +---> [Subprocess starts with AWS_CONTAINER_CREDENTIALS_FULL_URI]
++--------------------------------------------+
+| (Server mode removed in v1.26 - use TVM)   |
+| For remote credential vending, use:        |
+| sentinel exec --remote-server <tvm-url>    |
++--------------------------------------------+
            |
            v
 [Each credential request from subprocess]

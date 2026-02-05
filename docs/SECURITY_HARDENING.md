@@ -117,8 +117,7 @@ This function compares all bytes regardless of where mismatches occur, making ti
 
 | Component | File | Function |
 |-----------|------|----------|
-| Sentinel credential server | `sentinel/server.go` | `withAuthorizationCheck()` |
-| ECS credential server | `server/ecsserver.go` | `withAuthorizationCheck()` |
+| (Previously: Sentinel credential server, ECS credential server - removed in v1.26) | - | - |
 
 ### Code Pattern
 

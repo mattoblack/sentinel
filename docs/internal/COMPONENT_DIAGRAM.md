@@ -92,7 +92,6 @@ main.go
          |
          +---> vault/        (credential providers)
          |       |
-         |       +---> server/    (EC2/ECS)
          |       +---> sso/       (SSO login)
          |
          +---> request/      (approval workflow)
@@ -252,7 +251,7 @@ Rule Evaluation Order:
   2. Check profile list (empty = any profile)
   3. Check time windows (if specified)
   4. Check device conditions (if specified)
-  5. Check credential mode (cli/server/credential_process)
+  5. Check credential mode (cli/credential_process)
   6. Return effect (allow/deny/require_approval/require_server)
 ```
 

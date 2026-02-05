@@ -86,8 +86,7 @@ Version 1.16 addresses findings from a comprehensive security audit with the fol
 Bearer token comparisons in credential servers now use `crypto/subtle.ConstantTimeCompare()` instead of direct string comparison, preventing timing-based oracle attacks.
 
 **Affected Components:**
-- Sentinel credential server (`sentinel/server.go`)
-- ECS credential server (`server/ecsserver.go`)
+- (Previously: Sentinel credential server, ECS credential server - removed in v1.26)
 
 ### Secrets Management (Phase 114)
 
