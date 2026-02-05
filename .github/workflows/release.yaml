@@ -17,58 +17,15 @@ permissions:
 
 name: Build & Release
 jobs:
-  # we can cross-compile on Linux
-  #build-windows:
-  #  if: startsWith(github.ref, 'refs/tags/x')
-  #  strategy:
-  #    matrix:
-  #      include:
-  #        - os: windows-latest
-  #          goos: winows
-  #          goarch: amd64
-  #          out: aws-vault-windows-amd64.exe
-  #        - os: windows-11-arm
-  #          goos: winows
-  #          goarch: arm64
-  #          out: aws-vault-windows-arm64.exe
-
-  #  runs-on: ${{ matrix.os }}
-  #  steps:
-  #    - name: Checkout
-  #      uses: actions/checkout@v4
-  #      with:
-  #        fetch-depth: 0 # disable shallow clone - get all
-
-  #    - name: Set up Go
-  #      uses: actions/setup-go@v5
-  #      with:
-  #        go-version: 'stable'
-  #        #go-version-file: 'go.mod'
-  #        check-latest: true
-  #      id: go
-
-  #    - name: Build
-  #      env:
-  #        GOOS: windows
-  #        GOARCH: ${{ matrix.goarch }}
-  #        CGO_ENABLED: 1
-  #      run: |
-  #        make ${{ matrix.out }}
-  #    - uses: actions/upload-artifact@v4
-  #      with:
-  #        name: ${{ matrix.out }}
-  #        path: ${{ matrix.out }}
-  #        retention-days: 7
-
   build-macos:
     runs-on: macos-latest
     strategy:
       matrix:
         include:
           - goarch: amd64
-            out: aws-vault-darwin-amd64
+            out: sentinel-darwin-amd64
           - goarch: arm64
-            out: aws-vault-darwin-arm64
+            out: sentinel-darwin-arm64
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -95,9 +52,52 @@ jobs:
           name: ${{ matrix.out }}
           path: ${{ matrix.out }}
 
+  build-linux:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - goarch: amd64
+            out: sentinel-linux-amd64
+            cc: gcc
+          - goarch: arm64
+            out: sentinel-linux-arm64
+            cc: aarch64-linux-gnu-gcc
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: 'stable'
+          check-latest: true
+
+      - name: Install ARM64 cross-compiler
+        if: matrix.goarch == 'arm64'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu
+
+      - name: Build
+        env:
+          GOOS: linux
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: 1
+          CC: ${{ matrix.cc }}
+        run: |
+          make ${{ matrix.out }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.out }}
+          path: ${{ matrix.out }}
+
   release:
     name: Release
-    needs: [build-macos]
+    needs: [build-macos, build-linux]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -109,11 +109,10 @@ jobs:
           path: dist
           merge-multiple: true
 
-      - name: Generate SHA256 checksums for macOS artifacts
+      - name: Generate SHA256 checksums
         run: |
-          cp dist/aws-vault-* .
-          make aws-vault_sha256_checksums.txt
-          cp aws-vault_sha256_checksums.txt dist/
+          cd dist
+          sha256sum sentinel-* > SHA256SUMS
 
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -129,13 +128,3 @@ jobs:
           #append_body: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-    #- name: Run GoReleaser
-    #  uses: goreleaser/goreleaser-action@v6
-    #  with:
-    #    version: '~> v2' # latest
-    #    args: release --clean
-    #    workdir: .
-    #  env:
-    #    GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-    #    VERSION: ${{ env.VERSION }}
