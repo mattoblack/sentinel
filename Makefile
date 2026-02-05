@@ -6,30 +6,30 @@ INSTALL_DIR ?= ~/bin
 .PHONY: binaries clean release install snapshot run coverage coverage-report coverage-check test-coverage test-security test-security-verbose test-all
 
 ifeq ($(shell uname), Darwin)
-aws-vault: $(SRC)
-	go build -ldflags="-s -w -X main.Version=$(VERSION)" -o $@ .
+sentinel: $(SRC)
+	go build -ldflags="-s -w -X main.Version=$(VERSION)" -o $@ ./cmd/sentinel
 	codesign --options runtime --timestamp --sign "$(CERT_ID)" $@
 else
-aws-vault: $(SRC)
-	go build -ldflags="-s -w -X main.Version=$(VERSION)" -o $@ .
+sentinel: $(SRC)
+	go build -ldflags="-s -w -X main.Version=$(VERSION)" -o $@ ./cmd/sentinel
 endif
 
-install: aws-vault
+install: sentinel
 	mkdir -p $(INSTALL_DIR)
-	rm -f $(INSTALL_DIR)/aws-vault
-	cp -a ./aws-vault $(INSTALL_DIR)/aws-vault
+	rm -f $(INSTALL_DIR)/sentinel
+	cp -a ./sentinel $(INSTALL_DIR)/sentinel
 
-binaries: aws-vault-darwin-amd64 aws-vault-darwin-arm64
-dmgs: aws-vault-darwin-amd64.dmg aws-vault-darwin-arm64.dmg
+binaries: sentinel-darwin-amd64 sentinel-darwin-arm64
+dmgs: sentinel-darwin-amd64.dmg sentinel-darwin-arm64.dmg
 
 clean:
-	rm -rf ./aws-vault ./aws-vault-*-* ./lambda-tvm-linux-amd64 ./SHA256SUMS dist/ coverage.out coverage.html
+	rm -rf ./sentinel ./sentinel-*-* ./lambda-tvm-linux-amd64 ./SHA256SUMS dist/ coverage.out coverage.html
 
 snapshot: clean ## Build local snapshot
 	goreleaser build --clean --snapshot --single-target
 
 run:
-	go run .
+	go run ./cmd/sentinel
 
 test: ## Run tests
 	go test -v ./...
@@ -67,33 +67,33 @@ test-all: test test-security ## Run all tests including security regression
 release: binaries SHA256SUMS
 
 	@echo "\nTo create a new release run:\n\n    gh release create --title $(VERSION) $(VERSION) \
-	aws-vault-darwin-amd64.dmg \
-	aws-vault-darwin-arm64.dmg \
+	sentinel-darwin-amd64.dmg \
+	sentinel-darwin-arm64.dmg \
 	SHA256SUMS\n"
 
-	@echo "\nTo update homebrew-cask run:\n\n    brew bump-cask-pr --version $(shell echo $(VERSION) | sed 's/v\(.*\)/\1/') aws-vault\n"
+	@echo "\nTo update homebrew-cask run:\n\n    brew bump-cask-pr --version $(shell echo $(VERSION) | sed 's/v\(.*\)/\1/') sentinel\n"
 
-macos-latest: aws-vault-darwin-amd64 aws-vault-darwin-arm64
+macos-latest: sentinel-darwin-amd64 sentinel-darwin-arm64
 
-aws-vault-darwin-amd64: $(SRC)
-	GOOS=darwin GOARCH=amd64 CGO_ENABLED=1 SDKROOT=$(shell xcrun --sdk macosx --show-sdk-path) go build $(BUILD_FLAGS) -o $@ .
+sentinel-darwin-amd64: $(SRC)
+	GOOS=darwin GOARCH=amd64 CGO_ENABLED=1 SDKROOT=$(shell xcrun --sdk macosx --show-sdk-path) go build $(BUILD_FLAGS) -o $@ ./cmd/sentinel
 
-aws-vault-darwin-arm64: $(SRC)
-	GOOS=darwin GOARCH=arm64 CGO_ENABLED=1 SDKROOT=$(shell xcrun --sdk macosx --show-sdk-path) go build $(BUILD_FLAGS) -o $@ .
+sentinel-darwin-arm64: $(SRC)
+	GOOS=darwin GOARCH=arm64 CGO_ENABLED=1 SDKROOT=$(shell xcrun --sdk macosx --show-sdk-path) go build $(BUILD_FLAGS) -o $@ ./cmd/sentinel
 
-aws-vault-darwin-amd64.dmg: aws-vault-darwin-amd64
-	./bin/create-dmg aws-vault-darwin-amd64 $@
+sentinel-darwin-amd64.dmg: sentinel-darwin-amd64
+	./bin/create-dmg sentinel-darwin-amd64 $@
 
-aws-vault-darwin-arm64.dmg: aws-vault-darwin-arm64
-	./bin/create-dmg aws-vault-darwin-arm64 $@
+sentinel-darwin-arm64.dmg: sentinel-darwin-arm64
+	./bin/create-dmg sentinel-darwin-arm64 $@
 
-aws-vault_sha256_checksums.txt:
+sentinel_sha256_checksums.txt:
 	sha256sum \
-	  aws-vault-* \
+	  sentinel-* \
 	    > $@
 
 SHA256SUMS: binaries dmgs
 	shasum -a 256 \
-	  aws-vault-darwin-amd64.dmg \
-	  aws-vault-darwin-arm64.dmg \
+	  sentinel-darwin-amd64.dmg \
+	  sentinel-darwin-arm64.dmg \
 	    > $@
