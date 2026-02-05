@@ -20,13 +20,13 @@ import (
 func FuzzParse(f *testing.F) {
 	seeds := []string{
 		// Valid new format (4-part)
-		"sentinel:alice:abcd1234:a1b2c3d4",
-		"sentinel:bob:direct:12345678",
-		"sentinel:user123:00000000:ffffffff",
+		"sentinel-alice:abcd1234:a1b2c3d4",
+		"sentinel-bob:direct:12345678",
+		"sentinel-user123:00000000:ffffffff",
 
 		// Valid legacy format (3-part)
-		"sentinel:alice:a1b2c3d4",
-		"sentinel:bob:12345678",
+		"sentinel-alice:a1b2c3d4",
+		"sentinel-bob:12345678",
 
 		// Invalid - wrong prefix
 		"",
@@ -34,58 +34,58 @@ func FuzzParse(f *testing.F) {
 		"SENTINEL:user:direct:a1b2c3d4",
 		"Sentinel:user:direct:a1b2c3d4",
 		"sentinel",
-		"sentinel:",
-		"sentinel::",
-		"sentinel:::",
+		"sentinel-",
+		"sentinel-:",
+		"sentinel-::",
 
 		// Invalid - wrong number of parts
-		"sentinel:user",
-		"sentinel:user:approval:request:extra",
-		"sentinel:user:approval:request:extra:more",
+		"sentinel-user",
+		"sentinel-user:approval:request:extra",
+		"sentinel-user:approval:request:extra:more",
 
 		// Invalid - bad user
-		"sentinel::direct:a1b2c3d4",
-		"sentinel:user with spaces:direct:a1b2c3d4",
-		"sentinel:user;injection:direct:a1b2c3d4",
-		"sentinel:user\ninjection:direct:a1b2c3d4",
-		"sentinel:user\x00null:direct:a1b2c3d4",
-		"sentinel:" + strings.Repeat("a", 100) + ":direct:a1b2c3d4",
+		"sentinel-:direct:a1b2c3d4",
+		"sentinel-user with spaces:direct:a1b2c3d4",
+		"sentinel-user;injection:direct:a1b2c3d4",
+		"sentinel-user\ninjection:direct:a1b2c3d4",
+		"sentinel-user\x00null:direct:a1b2c3d4",
+		"sentinel-" + strings.Repeat("a", 100) + ":direct:a1b2c3d4",
 
 		// Invalid - bad request-id
-		"sentinel:user:direct:",
-		"sentinel:user:direct:short",
-		"sentinel:user:direct:toolongid",
-		"sentinel:user:direct:ABCD1234",
-		"sentinel:user:direct:notahexid",
-		"sentinel:user:direct:1234567",
-		"sentinel:user:direct:123456789",
+		"sentinel-user:direct:",
+		"sentinel-user:direct:short",
+		"sentinel-user:direct:toolongid",
+		"sentinel-user:direct:ABCD1234",
+		"sentinel-user:direct:notahexid",
+		"sentinel-user:direct:1234567",
+		"sentinel-user:direct:123456789",
 
 		// Invalid - bad approval-id
-		"sentinel:user:SHORT:a1b2c3d4",
-		"sentinel:user:NOTLOWER:a1b2c3d4",
-		"sentinel:user:toolongapprovalid:a1b2c3d4",
-		"sentinel:user:1234567:a1b2c3d4",
-		"sentinel:user:123456789:a1b2c3d4",
+		"sentinel-user:SHORT:a1b2c3d4",
+		"sentinel-user:NOTLOWER:a1b2c3d4",
+		"sentinel-user:toolongapprovalid:a1b2c3d4",
+		"sentinel-user:1234567:a1b2c3d4",
+		"sentinel-user:123456789:a1b2c3d4",
 
 		// Injection attempts
-		"sentinel:user; rm -rf /:direct:a1b2c3d4",
-		"sentinel:user$(whoami):direct:a1b2c3d4",
-		"sentinel:user`id`:direct:a1b2c3d4",
-		"sentinel:user|cat /etc/passwd:direct:a1b2c3d4",
-		"sentinel:../../../etc/passwd:direct:a1b2c3d4",
+		"sentinel-user; rm -rf /:direct:a1b2c3d4",
+		"sentinel-user$(whoami):direct:a1b2c3d4",
+		"sentinel-user`id`:direct:a1b2c3d4",
+		"sentinel-user|cat /etc/passwd:direct:a1b2c3d4",
+		"sentinel-../../../etc/passwd:direct:a1b2c3d4",
 
 		// Unicode
-		"sentinel:用户:direct:a1b2c3d4",
-		"sentinel:пользователь:direct:a1b2c3d4",
+		"sentinel-用户:direct:a1b2c3d4",
+		"sentinel-пользователь:direct:a1b2c3d4",
 
 		// Control characters
-		"sentinel:user\x00:direct:a1b2c3d4",
-		"sentinel:user\r\n:direct:a1b2c3d4",
-		"sentinel:user\t:direct:a1b2c3d4",
+		"sentinel-user\x00:direct:a1b2c3d4",
+		"sentinel-user\r\n:direct:a1b2c3d4",
+		"sentinel-user\t:direct:a1b2c3d4",
 
 		// Colons in components
-		"sentinel:user:with:colons:a1b2c3d4",
-		"sentinel::::::a1b2c3d4",
+		"sentinel-user:with:colons:a1b2c3d4",
+		"sentinel-:::::a1b2c3d4",
 	}
 
 	for _, seed := range seeds {

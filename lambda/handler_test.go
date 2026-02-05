@@ -364,8 +364,8 @@ func TestHandleRequest_SourceIdentityInSTSCall(t *testing.T) {
 		t.Error("SourceIdentity should be set in STS call")
 	}
 
-	// Verify format: sentinel:<user>:direct:<request-id>
-	expectedPrefix := "sentinel:testuser:direct:"
+	// Verify format: sentinel-<user>-direct-<request-id>
+	expectedPrefix := "sentinel-testuser-direct-"
 	if len(capturedSourceIdentity) < len(expectedPrefix) {
 		t.Errorf("SourceIdentity too short: %s", capturedSourceIdentity)
 	}
@@ -1364,14 +1364,14 @@ func TestHandleRequest_ApprovalIDInSourceIdentity(t *testing.T) {
 		t.Fatalf("HandleRequest() statusCode = %d, want %d", resp.StatusCode, http.StatusOK)
 	}
 
-	// Verify SourceIdentity contains approval ID (format: sentinel:user:approval-id:request-id)
+	// Verify SourceIdentity contains approval ID (format: sentinel-user-approval-id-request-id)
 	if capturedSourceIdentity == "" {
 		t.Error("SourceIdentity should be set")
 	}
-	// When approval ID is present, format is sentinel:user:approval-id:request-id
+	// When approval ID is present, format is sentinel-user-approval-id-request-id
 	// Approval ID is 8-char hex hash of the request ID
 	expectedApprovalID := identity.ApprovalIDFromRequestID("approval-id-789")
-	expectedPrefix := "sentinel:testuser:" + expectedApprovalID + ":"
+	expectedPrefix := "sentinel-testuser-" + expectedApprovalID + "-"
 	if len(capturedSourceIdentity) < len(expectedPrefix) || capturedSourceIdentity[:len(expectedPrefix)] != expectedPrefix {
 		t.Errorf("SourceIdentity = %s, should start with %s (8-char hex hash)", capturedSourceIdentity, expectedPrefix)
 	}

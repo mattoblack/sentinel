@@ -19,42 +19,42 @@ func TestSourceIdentity_Format(t *testing.T) {
 			user:       "alice",
 			approvalID: "",
 			requestID:  "a1b2c3d4",
-			want:       "sentinel:alice:direct:a1b2c3d4",
+			want:       "sentinel-alice-direct-a1b2c3d4",
 		},
 		{
 			name:       "approved access with approval ID",
 			user:       "alice",
 			approvalID: "abcd1234",
 			requestID:  "a1b2c3d4",
-			want:       "sentinel:alice:abcd1234:a1b2c3d4",
+			want:       "sentinel-alice-abcd1234-a1b2c3d4",
 		},
 		{
 			name:       "maximum length user with direct access",
 			user:       "abcdefghij0123456789",
 			approvalID: "",
 			requestID:  "12345678",
-			want:       "sentinel:abcdefghij0123456789:direct:12345678",
+			want:       "sentinel-abcdefghij0123456789-direct-12345678",
 		},
 		{
 			name:       "maximum length user with approval",
 			user:       "abcdefghij0123456789",
 			approvalID: "deadbeef",
 			requestID:  "12345678",
-			want:       "sentinel:abcdefghij0123456789:deadbeef:12345678",
+			want:       "sentinel-abcdefghij0123456789-deadbeef-12345678",
 		},
 		{
 			name:       "single character user",
 			user:       "a",
 			approvalID: "",
 			requestID:  "deadbeef",
-			want:       "sentinel:a:direct:deadbeef",
+			want:       "sentinel-a-direct-deadbeef",
 		},
 		{
 			name:       "numeric user",
 			user:       "12345",
 			approvalID: "",
 			requestID:  "00000000",
-			want:       "sentinel:12345:direct:00000000",
+			want:       "sentinel-12345-direct-00000000",
 		},
 	}
 
@@ -277,7 +277,7 @@ func TestParse(t *testing.T) {
 		// New format (4-part)
 		{
 			name:           "valid - new format with direct access",
-			input:          "sentinel:alice:direct:a1b2c3d4",
+			input:   "sentinel-alice-direct-a1b2c3d4",
 			wantUser:       "alice",
 			wantApprovalID: "",
 			wantReqID:      "a1b2c3d4",
@@ -285,7 +285,7 @@ func TestParse(t *testing.T) {
 		},
 		{
 			name:           "valid - new format with approval ID",
-			input:          "sentinel:alice:abcd1234:a1b2c3d4",
+			input:   "sentinel-alice-abcd1234-a1b2c3d4",
 			wantUser:       "alice",
 			wantApprovalID: "abcd1234",
 			wantReqID:      "a1b2c3d4",
@@ -293,7 +293,7 @@ func TestParse(t *testing.T) {
 		},
 		{
 			name:           "valid - new format numeric user with approval",
-			input:          "sentinel:12345:deadbeef:12345678",
+			input:   "sentinel-12345-deadbeef-12345678",
 			wantUser:       "12345",
 			wantApprovalID: "deadbeef",
 			wantReqID:      "12345678",
@@ -302,7 +302,7 @@ func TestParse(t *testing.T) {
 		// Legacy format (3-part) - backward compatibility
 		{
 			name:           "valid - legacy format",
-			input:          "sentinel:alice:a1b2c3d4",
+			input:   "sentinel-alice-a1b2c3d4",
 			wantUser:       "alice",
 			wantApprovalID: "",
 			wantReqID:      "a1b2c3d4",
@@ -310,7 +310,7 @@ func TestParse(t *testing.T) {
 		},
 		{
 			name:           "valid - legacy format numeric user",
-			input:          "sentinel:12345:deadbeef",
+			input:   "sentinel-12345-deadbeef",
 			wantUser:       "12345",
 			wantApprovalID: "",
 			wantReqID:      "deadbeef",
@@ -319,52 +319,52 @@ func TestParse(t *testing.T) {
 		// Invalid formats
 		{
 			name:    "invalid - wrong prefix",
-			input:   "aws:alice:direct:a1b2c3d4",
-			wantErr: "start with 'sentinel:'",
+			input:   "aws:alice-direct-a1b2c3d4",
+			wantErr: "start with 'sentinel-'",
 		},
 		{
 			name:    "invalid - missing prefix",
-			input:   "alice:direct:a1b2c3d4",
-			wantErr: "start with 'sentinel:'",
+			input:   "alice-direct-a1b2c3d4",
+			wantErr: "start with 'sentinel-'",
 		},
 		{
 			name:    "invalid - too few parts",
-			input:   "sentinel:alice",
+			input:   "sentinel-alice",
 			wantErr: "invalid SourceIdentity format",
 		},
 		{
 			name:    "invalid - too many parts",
-			input:   "sentinel:alice:direct:a1b2c3d4:extra",
+			input:   "sentinel-alice-direct-a1b2c3d4-extra",
 			wantErr: "invalid SourceIdentity format",
 		},
 		{
 			name:    "invalid - empty string",
 			input:   "",
-			wantErr: "start with 'sentinel:'",
+			wantErr: "start with 'sentinel-'",
 		},
 		{
 			name:    "invalid - empty user in new format",
-			input:   "sentinel::direct:a1b2c3d4",
+			input:   "sentinel--direct-a1b2c3d4",
 			wantErr: "empty",
 		},
 		{
 			name:    "invalid - empty user in legacy format",
-			input:   "sentinel::a1b2c3d4",
+			input:   "sentinel--a1b2c3d4",
 			wantErr: "empty",
 		},
 		{
 			name:    "invalid - bad request-id in new format",
-			input:   "sentinel:alice:direct:badid",
+			input:   "sentinel-alice-direct-badid",
 			wantErr: "request-id",
 		},
 		{
 			name:    "invalid - bad request-id in legacy format",
-			input:   "sentinel:alice:badid",
+			input:   "sentinel-alice-badid",
 			wantErr: "request-id",
 		},
 		{
 			name:    "invalid - bad approval-id in new format",
-			input:   "sentinel:alice:BADAPPRV:a1b2c3d4",
+			input:   "sentinel-alice-BADAPPRV-a1b2c3d4",
 			wantErr: "approval-id",
 		},
 	}
@@ -477,7 +477,7 @@ func TestSourceIdentity_LengthConstraint(t *testing.T) {
 		}
 
 		// sentinel:(9) + user(20) + :(1) + approval(8) + :(1) + request-id(8) = 47
-		expectedLen := len("sentinel:") + MaxUserLength + 1 + ApprovalIDLength + 1 + RequestIDLength
+		expectedLen := len("sentinel-") + MaxUserLength + 1 + ApprovalIDLength + 1 + RequestIDLength
 		if len(formatted) != expectedLen {
 			t.Errorf("Format() length = %d, expected %d for max-length user with approval", len(formatted), expectedLen)
 		}
@@ -497,7 +497,7 @@ func TestSourceIdentity_LengthConstraint(t *testing.T) {
 		}
 
 		// sentinel:(9) + user(20) + :(1) + "direct"(6) + :(1) + request-id(8) = 45
-		expectedLen := len("sentinel:") + MaxUserLength + 1 + len(DirectAccessMarker) + 1 + RequestIDLength
+		expectedLen := len("sentinel-") + MaxUserLength + 1 + len(DirectAccessMarker) + 1 + RequestIDLength
 		if len(formatted) != expectedLen {
 			t.Errorf("Format() length = %d, expected %d for max-length user with direct", len(formatted), expectedLen)
 		}
@@ -720,7 +720,7 @@ func TestSourceIdentity_AWSConstraintBoundary(t *testing.T) {
 
 			formatted := si.Format()
 			// sentinel:(9) + user(userLen) + :(1) + approval(8) + :(1) + request-id(8)
-			expectedLen := len("sentinel:") + userLen + 1 + ApprovalIDLength + 1 + RequestIDLength
+			expectedLen := len("sentinel-") + userLen + 1 + ApprovalIDLength + 1 + RequestIDLength
 
 			if len(formatted) != expectedLen {
 				t.Errorf("User length %d: format length = %d, expected %d", userLen, len(formatted), expectedLen)
@@ -762,62 +762,62 @@ func TestParse_SecurityInjection(t *testing.T) {
 	}{
 		{
 			name:    "separator injection - 5 parts",
-			input:   "sentinel:alice:direct:a1b2c3d4:extra",
+			input:   "sentinel-alice-direct-a1b2c3d4-extra",
 			wantErr: "invalid SourceIdentity format",
 		},
 		{
 			name:    "separator injection - empty user in new format",
-			input:   "sentinel::direct:a1b2c3d4",
+			input:   "sentinel--direct-a1b2c3d4",
 			wantErr: "empty",
 		},
 		{
 			name:    "null byte in user",
-			input:   "sentinel:alice\x00bob:direct:a1b2c3d4",
+			input:   "sentinel-alice\x00bob-direct-a1b2c3d4",
 			wantErr: "alphanumeric",
 		},
 		{
 			name:    "control character - tab in user",
-			input:   "sentinel:alice\tbob:direct:a1b2c3d4",
+			input:   "sentinel-alice\tbob-direct-a1b2c3d4",
 			wantErr: "alphanumeric",
 		},
 		{
 			name:    "control character - newline in user",
-			input:   "sentinel:alice\nbob:direct:a1b2c3d4",
+			input:   "sentinel-alice\nbob-direct-a1b2c3d4",
 			wantErr: "alphanumeric",
 		},
 		{
 			name:    "control character - carriage return in user",
-			input:   "sentinel:alice\rbob:direct:a1b2c3d4",
+			input:   "sentinel-alice\rbob-direct-a1b2c3d4",
 			wantErr: "alphanumeric",
 		},
 		{
 			name:    "only separators",
 			input:   ":::",
-			wantErr: "start with 'sentinel:'",
+			wantErr: "start with 'sentinel-'",
 		},
 		{
-			name:    "just prefix with extra colons",
-			input:   "sentinel:::::",
-			wantErr: "invalid SourceIdentity format",
+			name:    "just prefix with extra hyphens",
+			input:   "-----------",
+			wantErr: "start with 'sentinel-'",
 		},
 		{
 			name:    "unicode in user field",
-			input:   "sentinel:alicé:direct:a1b2c3d4",
+			input:   "sentinel-alicé-direct-a1b2c3d4",
 			wantErr: "alphanumeric",
 		},
 		{
 			name:    "special chars in user field",
-			input:   "sentinel:alice@bob:direct:a1b2c3d4",
+			input:   "sentinel-alice@bob-direct-a1b2c3d4",
 			wantErr: "alphanumeric",
 		},
 		{
 			name:    "invalid approval marker - not direct or valid hex",
-			input:   "sentinel:alice:INVALID:a1b2c3d4",
+			input:   "sentinel-alice-INVALID-a1b2c3d4",
 			wantErr: "approval-id",
 		},
 		{
 			name:    "invalid approval marker - spaces",
-			input:   "sentinel:alice:abc 1234:a1b2c3d4",
+			input:   "sentinel-alice-abc 1234-a1b2c3d4",
 			wantErr: "approval-id",
 		},
 	}

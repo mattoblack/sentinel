@@ -175,14 +175,14 @@ func TestVendCredentials_SourceIdentityFormat(t *testing.T) {
 		t.Fatalf("VendCredentialsWithClient failed: %v", err)
 	}
 
-	// Verify SourceIdentity format: sentinel:user:direct:requestid
-	// Format should be: sentinel:<user>:<approval-marker>:<request-id>
+	// Verify SourceIdentity format: sentinel-user-direct-requestid
+	// Format should be: sentinel-<user>-<approval-marker>-<request-id>
 	if capturedSourceIdentity == "" {
 		t.Error("Expected SourceIdentity to be captured")
 	}
 
-	// Parse the format - should start with "sentinel:alice:direct:"
-	expectedPrefix := "sentinel:alice:direct:"
+	// Parse the format - should start with "sentinel-alice-direct-"
+	expectedPrefix := "sentinel-alice-direct-"
 	if len(capturedSourceIdentity) < len(expectedPrefix) {
 		t.Errorf("SourceIdentity too short: %s", capturedSourceIdentity)
 	}

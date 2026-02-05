@@ -57,7 +57,7 @@ func BenchmarkBuildSourceIdentity(b *testing.B) {
 // BenchmarkParseSourceIdentity benchmarks SourceIdentity parsing (new 4-part format)
 // Expected allocations: 2+ (split result, SourceIdentity struct)
 func BenchmarkParseSourceIdentity(b *testing.B) {
-	sourceIdentity := "sentinel:alice:direct:a1b2c3d4"
+	sourceIdentity := "sentinel-alice:direct:a1b2c3d4"
 
 	b.ResetTimer()
 	b.ReportAllocs()
@@ -68,7 +68,7 @@ func BenchmarkParseSourceIdentity(b *testing.B) {
 
 // BenchmarkParseSourceIdentity_WithApprovalID benchmarks parsing with approval ID
 func BenchmarkParseSourceIdentity_WithApprovalID(b *testing.B) {
-	sourceIdentity := "sentinel:alice:abcd1234:a1b2c3d4"
+	sourceIdentity := "sentinel-alice:abcd1234:a1b2c3d4"
 
 	b.ResetTimer()
 	b.ReportAllocs()
@@ -79,7 +79,7 @@ func BenchmarkParseSourceIdentity_WithApprovalID(b *testing.B) {
 
 // BenchmarkParseSourceIdentity_Legacy benchmarks legacy 3-part format parsing
 func BenchmarkParseSourceIdentity_Legacy(b *testing.B) {
-	sourceIdentity := "sentinel:alice:a1b2c3d4"
+	sourceIdentity := "sentinel-alice:a1b2c3d4"
 
 	b.ResetTimer()
 	b.ReportAllocs()
@@ -193,7 +193,7 @@ func BenchmarkIdentity(b *testing.B) {
 	})
 
 	b.Run("Parse/Valid", func(b *testing.B) {
-		source := "sentinel:alice:a1b2c3d4"
+		source := "sentinel-alice:a1b2c3d4"
 		b.ReportAllocs()
 		for i := 0; i < b.N; i++ {
 			_, _ = Parse(source)

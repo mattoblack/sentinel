@@ -19,12 +19,12 @@ import (
 // Spoofing threats involve an attacker masquerading as another user or system.
 // These tests validate that identity components cannot be spoofed.
 
-// TestThreat_Spoofing_SourceIdentityPrefixCannotBeOmitted tests that the "sentinel:"
+// TestThreat_Spoofing_SourceIdentityPrefixCannotBeOmitted tests that the "sentinel-"
 // prefix is required and cannot be omitted from SourceIdentity strings.
 func TestThreat_Spoofing_SourceIdentityPrefixCannotBeOmitted(t *testing.T) {
 	// Threat: An attacker attempts to create credentials without the sentinel prefix
 	// to bypass attribution/tracking mechanisms.
-	// Mitigation: Parse() rejects any string not starting with "sentinel:".
+	// Mitigation: Parse() rejects any string not starting with "sentinel-".
 
 	testCases := []struct {
 		name  string
@@ -46,7 +46,7 @@ func TestThreat_Spoofing_SourceIdentityPrefixCannotBeOmitted(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := Parse(tc.input)
 			if err == nil {
-				t.Errorf("Parse(%q) should reject input without valid 'sentinel:' prefix", tc.input)
+				t.Errorf("Parse(%q) should reject input without valid 'sentinel-' prefix", tc.input)
 			}
 			// Ensure the error specifically mentions the prefix requirement
 			if err != nil && !strings.Contains(err.Error(), "sentinel") {
@@ -57,7 +57,7 @@ func TestThreat_Spoofing_SourceIdentityPrefixCannotBeOmitted(t *testing.T) {
 
 	// Positive case: valid prefix is accepted
 	t.Run("valid prefix is accepted", func(t *testing.T) {
-		si, err := Parse("sentinel:alice:a1b2c3d4")
+		si, err := Parse("sentinel-alice-a1b2c3d4")
 		if err != nil {
 			t.Errorf("Parse should accept valid sentinel prefix, got error: %v", err)
 		}
@@ -181,19 +181,19 @@ func TestThreat_Spoofing_MalformedSourceIdentityRejectedByParse(t *testing.T) {
 		input string
 	}{
 		{"empty string", ""},
-		{"only prefix", "sentinel:"},
-		{"prefix and separator only", "sentinel::"},
-		{"too few parts", "sentinel:alice"},
-		{"too many parts", "sentinel:alice:a1b2c3d4:extra"},
-		{"too many parts with empty", "sentinel:alice:a1b2c3d4:"},
-		{"empty user", "sentinel::a1b2c3d4"},
-		{"empty request-id", "sentinel:alice:"},
-		{"whitespace user", "sentinel: :a1b2c3d4"},
-		{"whitespace request-id", "sentinel:alice: "},
-		{"newline in user", "sentinel:alice\n:a1b2c3d4"},
-		{"tab in user", "sentinel:alice\t:a1b2c3d4"},
-		{"null byte anywhere", "sentinel:\x00alice:a1b2c3d4"},
-		{"carriage return", "sentinel:alice\r:a1b2c3d4"},
+		{"only prefix", "sentinel-"},
+		{"prefix and separator only", "sentinel--"},
+		{"too few parts", "sentinel-alice"},
+		{"too many parts", "sentinel-alice-a1b2c3d4-extra"},
+		{"too many parts with empty", "sentinel-alice-a1b2c3d4-"},
+		{"empty user", "sentinel--a1b2c3d4"},
+		{"empty request-id", "sentinel-alice-"},
+		{"whitespace user", "sentinel- -a1b2c3d4"},
+		{"whitespace request-id", "sentinel-alice- "},
+		{"newline in user", "sentinel-alice\n-a1b2c3d4"},
+		{"tab in user", "sentinel-alice\t-a1b2c3d4"},
+		{"null byte anywhere", "sentinel-\x00alice-a1b2c3d4"},
+		{"carriage return", "sentinel-alice\r-a1b2c3d4"},
 		{"unicode homoglyph prefix", "ѕentinel:alice:a1b2c3d4"}, // Cyrillic 's'
 	}
 
@@ -568,11 +568,11 @@ func TestThreat_Tampering_FormatReturnsConsistentOutput(t *testing.T) {
 		requestID  string
 		expected   string
 	}{
-		{"alice", "", "a1b2c3d4", "sentinel:alice:direct:a1b2c3d4"},
-		{"bob", "abcd1234", "12345678", "sentinel:bob:abcd1234:12345678"},
-		{"user123", "", "deadbeef", "sentinel:user123:direct:deadbeef"},
-		{"a", "", "00000000", "sentinel:a:direct:00000000"},
-		{"abcdefghij0123456789", "", "ffffffff", "sentinel:abcdefghij0123456789:direct:ffffffff"},
+		{"alice", "", "a1b2c3d4", "sentinel-alice-direct-a1b2c3d4"},
+		{"bob", "abcd1234", "12345678", "sentinel-bob-abcd1234-12345678"},
+		{"user123", "", "deadbeef", "sentinel-user123-direct-deadbeef"},
+		{"a", "", "00000000", "sentinel-a-direct-00000000"},
+		{"abcdefghij0123456789", "", "ffffffff", "sentinel-abcdefghij0123456789-direct-ffffffff"},
 	}
 
 	for _, tc := range testCases {

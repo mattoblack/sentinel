@@ -122,7 +122,7 @@ func TestSecurityRegression_PolicyBypassPrevention(t *testing.T) {
 }
 
 // TestSecurityRegression_SourceIdentityEnforcement verifies that SourceIdentity
-// is ALWAYS stamped on credentials with the sentinel: prefix.
+// is ALWAYS stamped on credentials with the sentinel- prefix.
 func TestSecurityRegression_SourceIdentityEnforcement(t *testing.T) {
 	t.Run("source identity always starts with sentinel prefix", func(t *testing.T) {
 		var capturedSourceIdentity string
@@ -152,9 +152,9 @@ func TestSecurityRegression_SourceIdentityEnforcement(t *testing.T) {
 			t.Error("SourceIdentity MUST be set on all credential requests - SECURITY VIOLATION")
 		}
 
-		// SourceIdentity MUST start with "sentinel:"
-		if len(capturedSourceIdentity) < 9 || capturedSourceIdentity[:9] != "sentinel:" {
-			t.Errorf("SourceIdentity MUST start with 'sentinel:', got %s - SECURITY VIOLATION", capturedSourceIdentity)
+		// SourceIdentity MUST start with "sentinel-"
+		if len(capturedSourceIdentity) < 9 || capturedSourceIdentity[:9] != "sentinel-" {
+			t.Errorf("SourceIdentity MUST start with 'sentinel-', got %s - SECURITY VIOLATION", capturedSourceIdentity)
 		}
 	})
 
@@ -178,9 +178,9 @@ func TestSecurityRegression_SourceIdentityEnforcement(t *testing.T) {
 			t.Fatalf("Expected success")
 		}
 
-		// Format: sentinel:<user>:<approval-marker>:<request-id>
-		// For direct access: sentinel:testuser:direct:<requestid>
-		expectedPrefix := "sentinel:testuser:"
+		// Format: sentinel-<user>-<approval-marker>-<request-id>
+		// For direct access: sentinel-testuser-direct-<requestid>
+		expectedPrefix := "sentinel-testuser-"
 		if len(capturedSourceIdentity) < len(expectedPrefix) ||
 			capturedSourceIdentity[:len(expectedPrefix)] != expectedPrefix {
 			t.Errorf("SourceIdentity = %s, should contain username 'testuser'", capturedSourceIdentity)
@@ -224,10 +224,10 @@ func TestSecurityRegression_SourceIdentityEnforcement(t *testing.T) {
 			t.Fatalf("Expected success with approved request override, got %d", resp.StatusCode)
 		}
 
-		// Format: sentinel:<user>:<approval-id>:<request-id>
+		// Format: sentinel-<user>-<approval-id>-<request-id>
 		// Approval ID is 8-char hex hash of the request ID
 		expectedApprovalID := identity.ApprovalIDFromRequestID("approval-test-abc123")
-		expectedPrefix := "sentinel:testuser:" + expectedApprovalID + ":"
+		expectedPrefix := "sentinel-testuser-" + expectedApprovalID + "-"
 		if len(capturedSourceIdentity) < len(expectedPrefix) ||
 			capturedSourceIdentity[:len(expectedPrefix)] != expectedPrefix {
 			t.Errorf("SourceIdentity = %s, should contain approval ID '%s' (8-char hex hash)", capturedSourceIdentity, expectedApprovalID)
@@ -349,7 +349,7 @@ func TestSecurityRegression_CallerIdentityExtraction(t *testing.T) {
 		}
 
 		// SourceIdentity MUST contain the REAL user from API Gateway, NOT spoofed header
-		expectedPrefix := "sentinel:realuser:"
+		expectedPrefix := "sentinel-realuser-"
 		if len(capturedSourceIdentity) < len(expectedPrefix) ||
 			capturedSourceIdentity[:len(expectedPrefix)] != expectedPrefix {
 			t.Errorf("SourceIdentity = %s, should use 'realuser' from API Gateway not spoofed header - SECURITY VIOLATION", capturedSourceIdentity)
