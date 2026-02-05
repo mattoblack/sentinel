@@ -1,5 +1,5 @@
 version: 2
-project_name: aws-vault
+project_name: sentinel
 
 source:
   enabled: false
@@ -15,7 +15,7 @@ env:
 #    #- go mod download
 
 builds:
-  - binary: aws-vault
+  - binary: sentinel
     #main: ./main.go
     #goos:
     #  - linux
@@ -39,7 +39,7 @@ upx:
     #goos: [linux, windows]
 
 archives:
-  - id: aws-vault
+  - id: sentinel
     #builds:
     #  - aws-vault|default
     #format: zip

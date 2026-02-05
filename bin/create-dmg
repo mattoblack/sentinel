@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# create-dmg packages the aws-vault CLI binary for macOS
+# create-dmg packages the sentinel CLI binary for macOS
 # using Apple's signing and notorizing process
 #
 #
@@ -27,8 +27,8 @@ fi
 tmpdir="$(mktemp -d)"
 trap "rm -rf $tmpdir" EXIT
 
-cp -a $BIN_PATH $tmpdir/aws-vault
-src_path="$tmpdir/aws-vault"
+cp -a $BIN_PATH $tmpdir/sentinel
+src_path="$tmpdir/sentinel"
 
 echo "Signing binary"
 codesign --options runtime --timestamp --sign "$CERT_ID" "$src_path"
