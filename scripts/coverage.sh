@@ -20,12 +20,11 @@ SENTINEL_PACKAGES=(
     "sentinel"
 )
 
-# Packages to exclude (base aws-vault code, utilities, thin wrappers)
-# - vault: base aws-vault code (already at 31%)
+# Packages to exclude (base vault code, utilities, thin wrappers)
+# - vault: base vault code (already at 31%)
 # - iso8601: utility package
 # - cli: thin command wrappers
 # - prompt: interactive prompts
-# - server: http server utilities
 # - testutil: test utilities
 
 echo "Coverage Report"

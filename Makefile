@@ -19,7 +19,7 @@ install: sentinel
 	rm -f $(INSTALL_DIR)/sentinel
 	cp -a ./sentinel $(INSTALL_DIR)/sentinel
 
-binaries: sentinel-darwin-amd64 sentinel-darwin-arm64
+binaries: sentinel-darwin-amd64 sentinel-darwin-arm64 sentinel-linux-amd64 sentinel-linux-arm64
 dmgs: sentinel-darwin-amd64.dmg sentinel-darwin-arm64.dmg
 
 clean:
@@ -69,6 +69,8 @@ release: binaries SHA256SUMS
 	@echo "\nTo create a new release run:\n\n    gh release create --title $(VERSION) $(VERSION) \
 	sentinel-darwin-amd64.dmg \
 	sentinel-darwin-arm64.dmg \
+	sentinel-linux-amd64 \
+	sentinel-linux-arm64 \
 	SHA256SUMS\n"
 
 	@echo "\nTo update homebrew-cask run:\n\n    brew bump-cask-pr --version $(shell echo $(VERSION) | sed 's/v\(.*\)/\1/') sentinel\n"
@@ -81,19 +83,22 @@ sentinel-darwin-amd64: $(SRC)
 sentinel-darwin-arm64: $(SRC)
 	GOOS=darwin GOARCH=arm64 CGO_ENABLED=1 SDKROOT=$(shell xcrun --sdk macosx --show-sdk-path) go build $(BUILD_FLAGS) -o $@ ./cmd/sentinel
 
+sentinel-linux-amd64: $(SRC)
+	GOOS=linux GOARCH=amd64 CGO_ENABLED=1 go build $(BUILD_FLAGS) -o $@ ./cmd/sentinel
+
+sentinel-linux-arm64: $(SRC)
+	GOOS=linux GOARCH=arm64 CGO_ENABLED=1 CC=aarch64-linux-gnu-gcc go build $(BUILD_FLAGS) -o $@ ./cmd/sentinel
+
 sentinel-darwin-amd64.dmg: sentinel-darwin-amd64
 	./bin/create-dmg sentinel-darwin-amd64 $@
 
 sentinel-darwin-arm64.dmg: sentinel-darwin-arm64
 	./bin/create-dmg sentinel-darwin-arm64 $@
 
-sentinel_sha256_checksums.txt:
-	sha256sum \
-	  sentinel-* \
-	    > $@
-
 SHA256SUMS: binaries dmgs
 	shasum -a 256 \
 	  sentinel-darwin-amd64.dmg \
 	  sentinel-darwin-arm64.dmg \
+	  sentinel-linux-amd64 \
+	  sentinel-linux-arm64 \
 	    > $@
