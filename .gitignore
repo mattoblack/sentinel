@@ -1,5 +1,6 @@
 /aws-vault
 /aws-vault-*
+/sentinel
 /SHA256SUMS
 
 # Binaries for programs and plugins

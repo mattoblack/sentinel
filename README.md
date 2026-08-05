@@ -1,8 +1,8 @@
 # Sentinel
 
-[![Security Tests](https://img.shields.io/github/actions/workflow/status/mateoblack/sentinel/test-security.yml?branch=main)](https://github.com/mateoblack/sentinel/actions/workflows/test-security.yml)
-[![Gosec](https://img.shields.io/github/actions/workflow/status/mateoblack/sentinel/goseccheck.yml?branch=main&label=gosec)](https://github.com/mateoblack/sentinel/actions/workflows/goseccheck.yml)
-[![Vulnerability Check](https://img.shields.io/github/actions/workflow/status/mateoblack/sentinel/govulncheck.yml?branch=main&label=govulncheck)](https://github.com/mateoblack/sentinel/actions/workflows/govulncheck.yml)
+[![Security Tests](https://img.shields.io/github/actions/workflow/status/mattoblack/sentinel/test-security.yml?branch=main)](https://github.com/mattoblack/sentinel/actions/workflows/test-security.yml)
+[![Gosec](https://img.shields.io/github/actions/workflow/status/mattoblack/sentinel/goseccheck.yml?branch=main&label=gosec)](https://github.com/mattoblack/sentinel/actions/workflows/goseccheck.yml)
+[![Vulnerability Check](https://img.shields.io/github/actions/workflow/status/mattoblack/sentinel/govulncheck.yml?branch=main&label=govulncheck)](https://github.com/mattoblack/sentinel/actions/workflows/govulncheck.yml)
 
 > **v1.22** - TVM-only mode. Server-verified security.
 
@@ -39,14 +39,14 @@ brew install byteness/tap/sentinel
 
 ### Manual Build
 ```bash
-git clone https://github.com/mateoblack/sentinel
+git clone https://github.com/mattoblack/sentinel
 cd sentinel
 go build -o sentinel .
 sudo mv sentinel /usr/local/bin/  # Or: cp sentinel ~/bin/
 ```
 
 ### Download Pre-built Binary
-Download from [Releases](https://github.com/mateoblack/sentinel/releases) and add to your PATH.
+Download from [Releases](https://github.com/mattoblack/sentinel/releases) and add to your PATH.
 
 ## Quick Start
 
