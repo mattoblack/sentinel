@@ -53,3 +53,6 @@ sentinel-admin-complete.json
 **/terraform.tfstate
 **/terraform.tfstate.backup
 **/terraform.tfstate.*.backup
+
+# Private strategy notes
+/VISION.md
